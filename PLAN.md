@@ -2,6 +2,9 @@
 
 ## Inbox
 
+- [ ] Bundle render-independent local session monitoring, starting with Codex
+      and Claude Code. See [implementation plan](docs/superpowers/plans/2026-09-08-session-monitor.md).
+
 - [ ] Kimi line 1: optional dim `ui Xms` render-timing suffix. The data is
       already recorded per render (record_render runs for kimi;
       ~/.kimi-code/state/render-timer-*.json stays current) -- only the

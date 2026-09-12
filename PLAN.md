@@ -17,20 +17,18 @@
       ~15-20 columns at zero info cost -- or keep ours (token counts +
       threshold colors vs the built-in's coarser format). Declined
       2026-07-28, captured for later.
-- [ ] Qwen entry-point type-confusion hardening: wrong-TYPED payload fields
-      (e.g. context_window_size:"x", model.display_name as int) still crash
-      paths shared with the Claude adapter (badge.format_model_badge etc.).
-      Deferred from the 2026-07-11 qwen polish (null/missing-key class was
-      fixed); belongs to the wave-3 canonical-model adapters, which validate
-      types at the boundary. Also: metrics.models as a non-dict (JSON array)
-      needs one isinstance guard in _model_summaries.
-- [ ] Wave-3 canonical-model deliverable (decided 2026-07-11): fold
-      qwen_statusline.py into statusline.py as `--statusline-platform qwen`
-      — one entry point, per-harness adapters normalize payloads into the
-      canonical model. Precedent: antigravity already routes through
-      statusline.py via the same flag. Do NOT rename statusline.py
-      (it is the generic renderer, and every deployed machine's settings
-      embed the literal path).
+- [x] Qwen entry-point type-confusion hardening: DONE (commit d5955f8, #20).
+      render_qwen_statusline now guards context_window_size/current_usage via
+      _safe_int and model.display_name via _safe_str before calling the
+      shared badge.format_model_badge/format_context, and _model_summaries
+      has isinstance guards for a non-dict metrics.models (JSON array), a
+      non-dict per-model entry, and non-dict tokens/api sub-objects.
+      Verified by scripts/verify_qwen_adapter.py.
+- [x] Wave-3 canonical-model deliverable: DONE (commit d5955f8, #20).
+      qwen_statusline.py is now a thin shim that injects
+      `--statusline-platform qwen` into sys.argv and forwards into
+      statusline_client.py; statusline.py was kept in place, unrenamed, per
+      the deployed-path constraint.
 - [ ] Codex: optionally wire tui.terminal_title (same item vocabulary as
       status_line, second ordered array; doubles the TOML-surgery surface —
       deliberately skipped in the 2026-07-11 preset refresh).

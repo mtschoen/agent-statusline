@@ -19,6 +19,7 @@ Run from anywhere; imports from `agent-statusline` by path.
 
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import statusline_lib.qwen as qwen_module
@@ -28,6 +29,8 @@ from statusline_lib.qwen import (
     _safe_str,
     render_qwen_statusline,
 )
+from statusline_lib.server_render import cwd_for, render_qwen_request
+from statusline_lib.server_state import StateTables
 
 
 def _check_safe_str(failures):
@@ -222,6 +225,139 @@ def _check_render_qwen_statusline_non_dict_files(failures):
         )
 
 
+_OVERFLOW_VALUES = (float("inf"), float("-inf"), float("nan"), 10**400, True, False)
+
+_WRONG_TYPED_VALUES = (
+    "x",
+    7,
+    -3,
+    2.5,
+    [],
+    [1],
+    {},
+    {"a": 1},
+    None,
+    "",
+    "9" * 5000,
+    *_OVERFLOW_VALUES,
+)
+
+
+def _check_safe_int_overflow_and_bool(failures):
+    """json.loads accepts Infinity and arbitrarily large integers: int(inf)
+    raises OverflowError and a 400-digit int overflows later float math.
+    Booleans are not counts. All of them must degrade to the default."""
+    for value in _OVERFLOW_VALUES:
+        got = _safe_int(value, default=5)
+        if got != 5:
+            failures.append(f"_safe_int({value!r}) should degrade to 5, got {got!r}")
+
+
+def _payload_with(path, value):
+    payload = {
+        "context_window": {"context_window_size": 200000, "current_usage": 5000},
+        "model": {"display_name": "qwen3-coder"},
+        "git": {"branch": "main"},
+        "vim": {"mode": "N"},
+        "metrics": {
+            "models": {
+                "m": {
+                    "tokens": {
+                        "prompt": 100,
+                        "cached": 50,
+                        "completion": 5,
+                        "thoughts": 3,
+                    },
+                    "api": {
+                        "total_requests": 2,
+                        "total_errors": 1,
+                        "total_latency_ms": 500,
+                    },
+                }
+            },
+            "files": {"total_lines_added": 3, "total_lines_removed": 1},
+        },
+    }
+    node = payload
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    return payload
+
+
+_PAYLOAD_PATHS = (
+    ("context_window",),
+    ("context_window", "context_window_size"),
+    ("context_window", "current_usage"),
+    ("model",),
+    ("model", "display_name"),
+    ("git",),
+    ("git", "branch"),
+    ("vim",),
+    ("vim", "mode"),
+    ("metrics",),
+    ("metrics", "models"),
+    ("metrics", "files"),
+    ("metrics", "files", "total_lines_added"),
+    ("metrics", "files", "total_lines_removed"),
+    ("metrics", "models", "m"),
+    ("metrics", "models", "m", "tokens"),
+    ("metrics", "models", "m", "api"),
+    ("metrics", "models", "m", "tokens", "prompt"),
+    ("metrics", "models", "m", "tokens", "cached"),
+    ("metrics", "models", "m", "tokens", "completion"),
+    ("metrics", "models", "m", "tokens", "thoughts"),
+    ("metrics", "models", "m", "api", "total_requests"),
+    ("metrics", "models", "m", "api", "total_errors"),
+    ("metrics", "models", "m", "api", "total_latency_ms"),
+)
+
+
+def _check_every_field_survives_every_wrong_type(failures):
+    """Every field the Qwen path reads, replaced in turn by every wrong-typed
+    value, must still yield a rendered line instead of raising."""
+    with _PatchedQwenSessions(n_sessions=1, render_suffix=""):
+        for path in _PAYLOAD_PATHS:
+            for value in _WRONG_TYPED_VALUES:
+                try:
+                    line1, line2 = render_qwen_statusline(
+                        _payload_with(path, value), "/tmp", "|"
+                    )
+                except Exception as error:
+                    failures.append(
+                        f"{'.'.join(path)}={value!r:.30} raised "
+                        f"{type(error).__name__}: {error}"
+                    )
+                    continue
+                if not line1 or not isinstance(line2, str):
+                    failures.append(f"{'.'.join(path)}={value!r:.30} lost its line")
+
+
+def _check_request_boundary_survives_wrong_typed_location(failures):
+    """workspace, workspace.current_dir and cwd are read by the shared
+    request helpers before the adapter runs; a wrong type there must degrade
+    to an empty cwd rather than raise."""
+    with (
+        tempfile.TemporaryDirectory() as state_directory,
+        _PatchedQwenSessions(n_sessions=1, render_suffix=""),
+    ):
+        for value in _WRONG_TYPED_VALUES:
+            for payload in (
+                {"workspace": value},
+                {"workspace": {"current_dir": value}},
+                {"cwd": value},
+            ):
+                try:
+                    render_qwen_request(payload, StateTables(), state_directory)
+                except Exception as error:
+                    failures.append(
+                        f"request {payload!r:.60} raised "
+                        f"{type(error).__name__}: {error}"
+                    )
+    if cwd_for({"workspace": {"current_dir": 5}, "cwd": "/real"}) != "/real":
+        failures.append("a non-string current_dir should fall through to cwd")
+
+
 def check(failures):
     _check_safe_str(failures)
     _check_safe_int(failures)
@@ -233,6 +369,9 @@ def check(failures):
     _check_render_qwen_statusline_wrong_typed_containers(failures)
     _check_render_qwen_statusline_string_context_window_size(failures)
     _check_render_qwen_statusline_non_dict_files(failures)
+    _check_safe_int_overflow_and_bool(failures)
+    _check_every_field_survives_every_wrong_type(failures)
+    _check_request_boundary_survives_wrong_typed_location(failures)
 
 
 def main():

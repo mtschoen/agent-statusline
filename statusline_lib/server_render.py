@@ -227,8 +227,13 @@ def session_id_for(payload):
 def cwd_for(payload):
     """The directory the session sits in: workspace.current_dir, which follows
     shell `cd`, else the flat cwd field the other harnesses send."""
-    workspace = payload.get("workspace") or {}
-    return workspace.get("current_dir") or payload.get("cwd") or ""
+    workspace = payload.get("workspace")
+    if not isinstance(workspace, dict):
+        workspace = {}
+    for candidate in (workspace.get("current_dir"), payload.get("cwd")):
+        if isinstance(candidate, str) and candidate:
+            return candidate
+    return ""
 
 
 def render_claude_request(payload, tables, clock, state_directory):

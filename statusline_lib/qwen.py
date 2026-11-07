@@ -54,16 +54,27 @@ def _safe_str(value):
     return str(value)
 
 
+# Largest magnitude a payload counter may carry before it is treated as
+# garbage. Real token, request and latency counts sit far below this; a value
+# beyond it (json.loads happily yields 10**400) overflows the float math in
+# the shared formatters.
+_MAXIMUM_COUNT = 10**15
+
+
 def _safe_int(value, default=0):
     """Coerce a payload field to int, falling back to `default` on a
-    wrong-typed value (e.g. context_window_size as the string "x") instead of
-    letting int()/ValueError propagate into the render path."""
-    if value is None:
+    wrong-typed value (e.g. context_window_size as the string "x", a bool,
+    Infinity, or an absurdly large number) instead of letting
+    int()/ValueError/OverflowError propagate into the render path."""
+    if value is None or isinstance(value, bool):
         return default
     try:
-        return int(value)
-    except (TypeError, ValueError):
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
         return default
+    if abs(number) > _MAXIMUM_COUNT:
+        return default
+    return number
 
 
 def format_qwen_cache(cached, prompt):

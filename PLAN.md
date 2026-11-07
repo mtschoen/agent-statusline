@@ -14,7 +14,9 @@
       ~15-20 columns at zero info cost -- or keep ours (token counts +
       threshold colors vs the built-in's coarser format). Declined
       2026-07-28, captured for later.
-- [ ] Qwen entry-point type-confusion hardening: wrong-TYPED payload fields
+- [x] Qwen entry-point type-confusion hardening (2026-11-06: container guards
+      landed 2026-07-19; now also Infinity/huge-int/bool in _safe_int and
+      wrong-typed workspace/cwd in cwd_for, with exhaustive per-field tests): wrong-TYPED payload fields
       (e.g. context_window_size:"x", model.display_name as int) still crash
       paths shared with the Claude adapter (badge.format_model_badge etc.).
       Deferred from the 2026-07-11 qwen polish (null/missing-key class was

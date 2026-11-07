@@ -3,9 +3,10 @@ state file (``statusline_lib/rendertimer.py``) that mirrors the Pi extension's
 footer instrumentation (``pi-extension/renderer.ts``, commit 0323dbc) for the
 spawn-per-render Python harnesses.
 
-Covers the env gate, the read/record round-trip, per-session-file peak
-tracking (and its natural reset on a session change), the no-session-id
-shared-key fallback, and corrupt/absent state.
+Covers the preference gate (env plus the live prefs file that outranks it),
+the read/record round-trip, per-session-file peak tracking (and its natural
+reset on a session change), the no-session-id shared-key fallback, and
+corrupt/absent state.
 
 There is no entry-point end-to-end coverage (statusline.py /
 qwen_statusline.py via subprocess) because those wrappers never call
@@ -39,6 +40,12 @@ SID = "test-session-abc123"
 OTHER = "other-session-def456"
 TEXT_ENCODING = "utf-8"
 
+# The gate resolves through the live prefs file, which outranks the
+# environment. Point it at nothing for the whole file so no check depends on
+# whatever ~/.claude/.statusline-prefs.json happens to hold on this machine;
+# check_prefs_gate_overrides_env installs a real one.
+os.environ["STATUSLINE_PREFS_PATH"] = os.devnull
+
 
 def check_env_gate(failures):
     env = os.environ.pop(RENDER_TIMING_ENV_VAR, None)
@@ -56,6 +63,51 @@ def check_env_gate(failures):
             os.environ.pop(RENDER_TIMING_ENV_VAR, None)
         else:
             os.environ[RENDER_TIMING_ENV_VAR] = env
+
+
+def check_prefs_gate_overrides_env(failures):
+    """The prefs file outranks the inherited environment in both directions,
+    and it drives the write as well as the suffix: one authoritative
+    preference, so a live re-enable cannot leave a formatter showing a figure
+    that nothing records any more."""
+    fd, path = tempfile.mkstemp(prefix="statusline-prefs-", suffix=".json")
+    os.close(fd)
+    saved = {
+        name: os.environ.get(name)
+        for name in (RENDER_TIMING_ENV_VAR, "STATUSLINE_PREFS_PATH")
+    }
+    try:
+        os.environ["STATUSLINE_PREFS_PATH"] = path
+        for pref_value, env_value, expected in (("1", "0", True), ("0", "1", False)):
+            with open(path, "w", encoding=TEXT_ENCODING) as f:
+                json.dump({RENDER_TIMING_ENV_VAR: pref_value}, f)
+            os.environ[RENDER_TIMING_ENV_VAR] = env_value
+            if timing_enabled() is not expected:
+                failures.append(
+                    f"prefs {pref_value!r} over env {env_value!r} should give "
+                    f"{expected!r}"
+                )
+            with tempfile.TemporaryDirectory() as tmp:
+                record_render(4.0, SID, state_dir=tmp)
+                wrote = read_previous(SID, state_dir=tmp) is not None
+                if wrote is not expected:
+                    failures.append(
+                        f"record_render should follow the same gate "
+                        f"(prefs {pref_value!r}, env {env_value!r})"
+                    )
+                suffix = format_render_suffix(SID, state_dir=tmp)
+                if bool(suffix) is not expected:
+                    failures.append(
+                        f"format_render_suffix should follow the same gate "
+                        f"(prefs {pref_value!r}, env {env_value!r})"
+                    )
+    finally:
+        for name, original in saved.items():
+            if original is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = original
+        os.remove(path)
 
 
 def check_first_render_no_suffix(failures):
@@ -196,6 +248,7 @@ def main():
     failures = []
     for check in (
         check_env_gate,
+        check_prefs_gate_overrides_env,
         check_first_render_no_suffix,
         check_record_and_read_roundtrip,
         check_peak_tracking,

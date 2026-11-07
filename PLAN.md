@@ -2,18 +2,22 @@
 
 ## Inbox
 
-- [ ] Kimi line 1: optional dim `ui Xms` render-timing suffix. The data is
+- [x] Kimi line 1: optional dim `ui Xms` render-timing suffix. The data is
       already recorded per render (record_render runs for kimi;
       ~/.kimi-code/state/render-timer-*.json stays current) -- only the
       format_render_suffix call is missing (its caller lives in the
       Claude-only line-3 assembly). Pref-gate like STATUSLINE_BEACON.
       Declined 2026-07-28, captured for later.
-- [ ] Kimi line 1 context duplicates kimi's built-in footer line 2 (the
+      (Done: gated by the one STATUSLINE_RENDER_TIMING preference --
+      prefs file > env > default on -- resolved in rendertimer, which both
+      the suffix and the recording already consult.)
+- [x] Kimi line 1 context duplicates kimi's built-in footer line 2 (the
       right-side context status renders even when a custom command owns
       line 1). Dropping format_context from the kimi adapter reclaims
       ~15-20 columns at zero info cost -- or keep ours (token counts +
       threshold colors vs the built-in's coarser format). Declined
       2026-07-28, captured for later.
+      (Done: dropped; kimi's built-in footer owns context.)
 - [x] Qwen entry-point type-confusion hardening (2026-11-06: container guards
       landed 2026-07-19; now also Infinity/huge-int/bool in _safe_int and
       wrong-typed workspace/cwd in cwd_for, with exhaustive per-field tests): wrong-TYPED payload fields

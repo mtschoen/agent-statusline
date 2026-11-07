@@ -14,7 +14,9 @@ Payload shape (camelCase, exact keys):
     {model, cwd, gitBranch, permissionMode, planMode, contextUsage,
      contextTokens, maxContextTokens, sessionId, version}
 `gitBranch` may be null; `contextUsage` is a float fraction (0.047 == 4.7%,
-redundant with contextTokens/maxContextTokens, which we render instead). The payload
+redundant with contextTokens/maxContextTokens). Neither is rendered: kimi's
+built-in footer line 2 already shows context usage, so repeating it on
+line 1 would only spend columns. The payload
 carries NO cost/cache/transcript/rate-limit data, so this adapter never
 walks transcripts or renders cost. `gitBranch` comes straight from the
 payload, and the working-tree badge (`+A -B ↑x ↓y`, matching kimi-code's
@@ -23,8 +25,8 @@ payload) comes from the SWR-cached gitref counters -- a cached read plus
 a request to the resident server's worker pool, never a synchronous git
 subprocess, which is what fits the 300ms kill window.
 
-The `_safe_str`/`_safe_int` type-confusion guards are shared with the Qwen
-adapter (imported from .qwen, where they were introduced for the 2026-07-19
+The `_safe_str` type-confusion guard is shared with the Qwen
+adapter (imported from .qwen, where it was introduced for the 2026-07-19
 hardening): a wrong-typed field (contextTokens as the string "x", model as
 an int, planMode as a string) degrades to an honest default instead of
 crashing a path that must exit 0.
@@ -36,11 +38,12 @@ classifier recognizes Kimi's platform-specific TUI processes while excluding
 the short-lived Python statusline renderer.
 """
 
-from .badge import format_context, format_model_badge
+from .badge import format_model_badge
 from .base import CTX_DENOM, GREEN, RED, RESET, YELLOW, fmt, hostname
 from .fable_quota import format_fable_quota
 from .gitref import git_working_tree_cached
-from .qwen import _safe_int, _safe_str
+from .qwen import _safe_str
+from .rendertimer import format_render_suffix
 from .sessions import count_active_sessions, debounce_session_count
 
 # Same short session-id badge style as statusline.py's _append_session_id:
@@ -150,13 +153,23 @@ def _kimi_line_prefix(payload, cwd, spinner):
     return prefix
 
 
-def render_kimi_statusline(payload, cwd, spinner):
+def _render_suffix(payload, state_directory):
+    """Dim `ui Xms peak Yms` suffix for the previous render: "" when
+    STATUSLINE_RENDER_TIMING is off or when no prior render was recorded.
+    The gate is rendertimer.timing_enabled, the same one the server's
+    recording path consults, so this never renders a figure nothing is
+    writing."""
+    session_id = _safe_str(payload.get("sessionId")).strip()
+    return format_render_suffix(session_id, state_directory)
+
+
+def render_kimi_statusline(payload, cwd, spinner, state_directory=None):
     """Render Kimi Code CLI's single-line statusline from its JSON payload.
 
     Normalizes kimi's camelCase payload into the primitive types the shared
     formatters expect, then composes `<spinner> [host] cwd (branch) [sid]`
-    with ` | `-joined fields: model badge, context usage, permission mode
-    (non-default only), PLAN badge, CLI-version badge. Returns the one line
+    with ` | `-joined fields: model badge, permission mode (non-default
+    only), PLAN badge, CLI-version badge, render-timing suffix. Returns the one line
     (never empty -- spinner/host/cwd always render, which the TUI's
     non-empty-first-line contract requires).
     """
@@ -164,22 +177,17 @@ def render_kimi_statusline(payload, cwd, spinner):
 
     model_name = _safe_str(payload.get("model"))
     model_summary = format_model_badge(model_name)
-    context_summary = format_context(
-        _safe_int(payload.get("contextTokens")),
-        _safe_int(payload.get("maxContextTokens")),
-        model_name,
-    )
     fable_summary = format_fable_quota()
 
     parts = [
         s
         for s in (
             model_summary,
-            context_summary,
             fable_summary,
             _permission_badge(payload.get("permissionMode")),
             _plan_badge(payload.get("planMode")),
             _version_badge(payload.get("version")),
+            _render_suffix(payload, state_directory),
         )
         if s
     ]

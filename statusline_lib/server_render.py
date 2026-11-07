@@ -288,7 +288,9 @@ def render_kimi_request(payload, tables, state_directory):
     stdout, so the adapter produces exactly one."""
     cwd = cwd_for(payload)
     tables.touch_cwd(cwd)
-    text = render_kimi_statusline(payload, cwd, spinner_frame())
+    text = render_kimi_statusline(
+        payload, cwd, spinner_frame(), state_directory=state_directory
+    )
     write_last_render(session_id_for(payload), text, state_directory)
     return text
 

@@ -27,6 +27,7 @@ import os
 
 from .base import RESET, sanitize_state_key
 from .base import state_dir as _resolve_state_dir
+from .prefs import pref_bool
 
 # Same env var name and default-on/"0"-disables semantics as the Pi footer.
 RENDER_TIMING_ENV_VAR = "STATUSLINE_RENDER_TIMING"
@@ -39,7 +40,13 @@ _SHARED_KEY = "shared"
 
 
 def timing_enabled():
-    return os.environ.get(RENDER_TIMING_ENV_VAR) != "0"
+    """The one authoritative gate, shared by the suffix and the write, so a
+    live re-enable cannot leave a formatter reading timing nothing records
+    any more. Resolved like every other STATUSLINE_* setting (prefs file >
+    env > default on) instead of from the inherited environment alone: the
+    harness process picks its env up once at launch, and the resident server
+    that does both the formatting and the recording outlives that launch."""
+    return pref_bool(RENDER_TIMING_ENV_VAR, default=True)
 
 
 def _sanitize(session_id):

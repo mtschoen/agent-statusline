@@ -497,8 +497,9 @@ verified against the kimi-code source:
   replaces footer line 1); further lines are ignored. The exit code must be
   0 and the first line non-empty, or the TUI silently falls back to its
   built-in layout. `statusline_lib/kimi.py` therefore composes one line:
-  `<spinner> [host] cwd (branch +A -B ↑x ↓y) [session-id] | model | context | mode |
-  PLAN | vX.Y.Z`.
+  `<spinner> [host] cwd (branch +A -B ↑x ↓y) [session-id] | model | mode |
+  PLAN | vX.Y.Z | ui Xms peak Yms`. Context usage is left to kimi's built-in footer
+  line 2; the dim timing suffix follows `STATUSLINE_RENDER_TIMING` (default on).
 - **300ms kill window.** The command is spawned via `cmd /d/s/c` (Windows)
   or `sh -c` (POSIX), killed (process tree) after 300ms, and throttled to
   one run per second. The window is met by `statusline_client.py`'s fixed
@@ -655,7 +656,11 @@ reply appends the PREVIOUS render's duration and session peak
 records the figure, since it does the actual rendering: it covers payload-in
 to string-out on the server's side only, not the client's round trip, so it
 excludes the client's own interpreter startup and its socket wait for the
-reply. `STATUSLINE_RENDER_TIMING=0` disables it there too.
+reply. `STATUSLINE_RENDER_TIMING=0` disables it there too, resolved like
+every other `STATUSLINE_*` setting -- the live prefs file outranks the
+inherited environment, and one gate drives both the figure and the write
+behind it, so re-enabling it live resumes recording rather than showing a
+stale duration.
 
 ### Per-agent status lines
 

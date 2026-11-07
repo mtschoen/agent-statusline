@@ -406,6 +406,15 @@ and formatting, including an empty list that disables the footer. An explicit
 comments are preserved. If a merge would change unrelated parsed TOML values,
 the installer refuses to write. A fresh configuration receives this native preset:
 
+A second ordered array, `tui.terminal_title`, controls the terminal window or
+tab title and is seeded and preserved by the same rules (seeded when missing or
+not an array of strings, an existing valid array kept as written, including
+`[]`). It is a separate vocabulary from `status_line` (Codex's terminal title
+items: `activity`, `project-name`, `git-branch`, `model-with-reasoning`,
+`thread-name`, and so on), so the footer ids are not reused. The seeded title
+is `activity`, `project-name`, `git-branch`, `model-with-reasoning`. The check
+for an up-to-date install requires all three settings.
+
 ```toml
 [tui]
 status_line = [
@@ -430,6 +439,12 @@ status_line = [
   "task-progress",
 ]
 status_line_use_colors = true
+terminal_title = [
+  "activity",
+  "project-name",
+  "git-branch",
+  "model-with-reasoning",
+]
 ```
 
 This maps the information Codex exposes natively: activity, model and

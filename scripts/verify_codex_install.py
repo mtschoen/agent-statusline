@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import statusline_lib.codex_install as codex_install
 from statusline_lib.codex_install import (
     CODEX_STATUS_LINE_ITEMS,
+    CODEX_TERMINAL_TITLE_ITEMS,
     codex_config_current,
     merge_codex_config,
 )
@@ -311,9 +312,9 @@ def _check_no_trailing_newline(failures):
 
 def _check_custom_footer_preserved(failures):
     for existing in (
-        '[tui]\nstatus_line = ["context-remaining", "weekly-limit"] # owner order\nstatus_line_use_colors = false\n',
-        'tui.status_line = ["context-remaining", "future-item"]\ntui.status_line_use_colors = true\n',
-        "[tui]\nstatus_line = []\nstatus_line_use_colors = false\n",
+        '[tui]\nstatus_line = ["context-remaining", "weekly-limit"] # owner order\nstatus_line_use_colors = false\nterminal_title = ["spinner"]\n',
+        'tui.status_line = ["context-remaining", "future-item"]\ntui.status_line_use_colors = true\ntui.terminal_title = []\n',
+        "[tui]\nstatus_line = []\nstatus_line_use_colors = false\nterminal_title = []\n",
     ):
         if merge_codex_config(existing) != existing:
             failures.append("custom footer: existing settings or formatting changed")
@@ -361,7 +362,97 @@ def _check_partial_footer_preserved(failures):
             failures.append("partial footer: repair was not idempotent")
 
 
+def _check_terminal_title_preset(failures):
+    # Vocabulary from openai/codex title_setup.rs (TerminalTitleItem enum),
+    # 2026-11-06. It differs from the status_line one, so status_line-only ids
+    # must never leak into the title preset.
+    valid_ids = {
+        "app-name",
+        "project-name",
+        "current-dir",
+        "activity",
+        "run-state",
+        "thread-name",
+        "thread-title",
+        "git-branch",
+        "context-remaining",
+        "context-used",
+        "five-hour-limit",
+        "weekly-limit",
+        "codex-version",
+        "used-tokens",
+        "total-input-tokens",
+        "total-output-tokens",
+        "thread-credits",
+        "estimated-thread-cost",
+        "thread-id",
+        "fast-mode",
+        "daybreak",
+        "model",
+        "model-with-reasoning",
+        "reasoning",
+        "task-progress",
+    }
+    unknown = set(CODEX_TERMINAL_TITLE_ITEMS) - valid_ids
+    if unknown:
+        failures.append(f"terminal title preset: ids outside upstream enum: {unknown}")
+    if len(set(CODEX_TERMINAL_TITLE_ITEMS)) != len(CODEX_TERMINAL_TITLE_ITEMS):
+        failures.append("terminal title preset: duplicate ids")
+
+
+def _check_terminal_title_seeded(failures):
+    seeded = list(CODEX_TERMINAL_TITLE_ITEMS)
+    footer = 'status_line = ["model"]\nstatus_line_use_colors = false\n'
+    dotted_footer = 'tui.status_line = ["model"]\ntui.status_line_use_colors = false\n'
+    cases = (
+        ("empty", "", False),
+        ("no tui", 'model = "gpt-5.5"\n', False),
+        ("section missing title", "[tui]\n" + footer, False),
+        ("invalid title", "[tui]\n" + footer + "terminal_title = [1]\n", False),
+        ("scalar title", "[tui]\n" + footer + 'terminal_title = "project"\n', False),
+        ("dotted missing title", dotted_footer + 'model = "gpt-5.5"\n', True),
+        ("dotted invalid title", dotted_footer + 'tui.terminal_title = "x"\n', True),
+    )
+    for label, text, dotted in cases:
+        merged = merge_codex_config(text)
+        data = tomllib.loads(merged)
+        if data["tui"]["terminal_title"] != seeded:
+            failures.append(f"terminal title ({label}): preset was not seeded")
+        if ("tui.terminal_title = [" in merged) != dotted:
+            failures.append(f"terminal title ({label}): wrong key form")
+        if not codex_config_current(merged):
+            failures.append(f"terminal title ({label}): result should be current")
+        if merge_codex_config(merged) != merged:
+            failures.append(f"terminal title ({label}): second merge not idempotent")
+    if codex_config_current("[tui]\n" + footer.replace("false", "true")):
+        failures.append("terminal title: missing title reported current")
+
+
+def _check_terminal_title_preserved(failures):
+    footer = 'status_line = ["model"]\nstatus_line_use_colors = true\n'
+    owner_titles = (
+        "[tui]\n"
+        + footer
+        + 'terminal_title = [\n  "thread-name", # owner order\n  "future-item",\n]\n',
+        'tui.status_line = ["model"]\ntui.status_line_use_colors = true\n'
+        'tui.terminal_title = ["spinner"]\n',
+        "[tui]\n" + footer + "terminal_title = []\n",
+    )
+    for existing in owner_titles:
+        if merge_codex_config(existing) != existing:
+            failures.append("terminal title: valid owner array was modified")
+    only_title = '[tui]\nterminal_title = ["spinner", "git-branch"]\n'
+    tui = tomllib.loads(merge_codex_config(only_title))["tui"]
+    if tui["terminal_title"] != ["spinner", "git-branch"]:
+        failures.append("terminal title: owner order lost when footer is seeded")
+    if tui["status_line"] != list(CODEX_STATUS_LINE_ITEMS):
+        failures.append("terminal title: footer was not seeded beside owner title")
+
+
 def check(failures):
+    _check_terminal_title_preset(failures)
+    _check_terminal_title_seeded(failures)
+    _check_terminal_title_preserved(failures)
     _expect_value_error(
         failures,
         "multiline string decoy",

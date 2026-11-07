@@ -14,7 +14,7 @@ single-quoted literal strings do not) and nested arrays -- verified against
 multi-line arrays, inline comments, CRLF, and adversarial cases like
 triple-quoted strings. Its actual safety net is `merge_codex_config`
 re-parsing the merged text through `tomllib` and checking that the full parsed
-config matches the original with only seeded footer defaults: a
+config matches the original with only seeded footer and title defaults: a
 scanner miscount fails loudly with `ValueError` rather than silently
 corrupting the user's config.
 """
@@ -56,6 +56,22 @@ CODEX_STATUS_LINE_ITEMS = (
     "task-progress",
 )
 
+# tui.terminal_title is a second ordered array with its OWN vocabulary (the
+# TerminalTitleItem enum), not the status_line one: it has no branch-changes,
+# pull-request-number or permissions, but adds activity, thread-name and model.
+# Ids confirmed against openai/codex codex-rs/tui/src/bottom_pane/
+# title_setup.rs (TerminalTitleItem enum), 2026-11-06. Upstream's own default
+# is activity + thread-name + project-name; this keeps the first and last, adds
+# the branch and model, and skips thread-name because a title bar is narrow.
+CODEX_TERMINAL_TITLE_ITEMS = (
+    "activity",
+    "project-name",
+    "git-branch",
+    "model-with-reasoning",
+)
+
+_SEEDED_KEYS = ("status_line", "status_line_use_colors", "terminal_title")
+
 _TABLE_HEADER = re.compile(
     r"(?m)^[ \t]*\[(?!\[)([^\]\r\n]+)\][ \t]*(?:#.*)?(?:\r?\n|$)"
 )
@@ -78,14 +94,21 @@ def _newline(text):
     return "\r\n" if "\r\n" in text else "\n"
 
 
-def _settings_text(
-    newline, dotted=False, keys=("status_line", "status_line_use_colors")
-):
+def _array_text(newline, name, ids):
+    items = "".join(f'  "{item}",{newline}' for item in ids)
+    return f"{name} = [{newline}{items}]{newline}"
+
+
+def _settings_text(newline, dotted=False, keys=_SEEDED_KEYS):
     prefix = "tui." if dotted else ""
-    items = "".join(f'  "{item}",{newline}' for item in CODEX_STATUS_LINE_ITEMS)
     settings = {
-        "status_line": f"{prefix}status_line = [{newline}{items}]{newline}",
+        "status_line": _array_text(
+            newline, f"{prefix}status_line", CODEX_STATUS_LINE_ITEMS
+        ),
         "status_line_use_colors": f"{prefix}status_line_use_colors = true{newline}",
+        "terminal_title": _array_text(
+            newline, f"{prefix}terminal_title", CODEX_TERMINAL_TITLE_ITEMS
+        ),
     }
     return "".join(settings[key] for key in keys)
 
@@ -181,7 +204,7 @@ def _merge_unchecked(text, keys):
     text_without, _removed = _without_assignments(text, dotted_keys, 0, len(text))
     spans = [
         span
-        for key in ("tui.status_line", "tui.status_line_use_colors")
+        for key in (f"tui.{seeded}" for seeded in _SEEDED_KEYS)
         if (span := _assignment_span(text, key, 0, len(text))) is not None
     ]
     if spans:
@@ -216,22 +239,27 @@ def _valid_items(value):
 
 
 def merge_codex_config(text):
-    """Seed missing/invalid footer settings, preserving valid owner preferences."""
+    """Seed missing/invalid footer and title settings, preserving valid owner ones."""
     expected_configuration = _parse_config(text)
     original = expected_configuration.get("tui") or {}
     if not isinstance(original, dict):
         raise ValueError("Codex tui must be a table")
     items = original.get("status_line")
     colors = original.get("status_line_use_colors")
+    title = original.get("terminal_title")
     expected = {
         "status_line": items if _valid_items(items) else list(CODEX_STATUS_LINE_ITEMS),
         "status_line_use_colors": colors if isinstance(colors, bool) else True,
+        "terminal_title": (
+            title if _valid_items(title) else list(CODEX_TERMINAL_TITLE_ITEMS)
+        ),
     }
     keys = tuple(
         key
         for key, valid in (
             ("status_line", _valid_items(items)),
             ("status_line_use_colors", isinstance(colors, bool)),
+            ("terminal_title", _valid_items(title)),
         )
         if not valid
     )
@@ -249,11 +277,14 @@ def merge_codex_config(text):
 
 
 def codex_config_current(text):
-    """Return whether valid footer items and an explicit color preference exist."""
+    """Return whether valid footer items, an explicit color preference and valid
+    terminal title items all exist."""
     parsed = _parse_config(text)
     tui = parsed.get("tui") or {}
     if not isinstance(tui, dict):
         raise ValueError("Codex tui must be a table")
-    return _valid_items(tui.get("status_line")) and isinstance(
-        tui.get("status_line_use_colors"), bool
+    return (
+        _valid_items(tui.get("status_line"))
+        and isinstance(tui.get("status_line_use_colors"), bool)
+        and _valid_items(tui.get("terminal_title"))
     )

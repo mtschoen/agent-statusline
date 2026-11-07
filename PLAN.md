@@ -23,8 +23,12 @@
       fixed); belongs to the wave-3 canonical-model adapters, which validate
       types at the boundary. Also: metrics.models as a non-dict (JSON array)
       needs one isinstance guard in _model_summaries.
-- [ ] Wave-3 canonical-model deliverable (decided 2026-07-11): fold
+- [x] Wave-3 canonical-model deliverable (decided 2026-07-11): fold
       qwen_statusline.py into statusline.py as `--statusline-platform qwen`
+      *Closed (2026-11-06): delivered. qwen_statusline.py is a thin shim that
+      injects `--statusline-platform qwen` and forwards to statusline_client;
+      rendering lives in statusline_lib/qwen.py behind the resident server.
+      The file keeps its literal path because deployed machines invoke it.*
       — one entry point, per-harness adapters normalize payloads into the
       canonical model. Precedent: antigravity already routes through
       statusline.py via the same flag. Do NOT rename statusline.py

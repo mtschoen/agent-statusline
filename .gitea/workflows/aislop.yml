@@ -12,7 +12,7 @@ name: aislop
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'pr-crew/merge-train/**']
   workflow_dispatch:
 
 jobs:

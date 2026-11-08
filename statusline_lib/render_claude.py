@@ -242,7 +242,8 @@ def render_claude_statusline(
     The walk is a parameter, not something this function computes: the
     resident server maintains one accumulator per session and folds in only
     the transcript bytes appended since the last render, so re-walking here
-    would undo the entire point of the server."""
+    would undo the entire point of the server. The spinner uses the supplied
+    render timestamp."""
     workspace = payload.get("workspace") or {}
     # current_dir follows shell `cd`; project_dir is the fixed launch dir.
     cwd_display = _format_cwd(workspace.get("project_dir") or "", cwd)
@@ -282,7 +283,7 @@ def render_claude_statusline(
     terminal_width_hint = payload.get("terminal_width")
     is_agy = payload.get("product") == "antigravity"
 
-    spinner = spinner_frame()
+    spinner = spinner_frame(now)
     turns_summary = format_turn_count(walk["user_prompts"], walk["assistant_turns"])
     line1 = _line1(
         payload,

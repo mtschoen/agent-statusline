@@ -16,6 +16,8 @@ Run from anywhere; imports from agent-statusline by path.
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -151,19 +153,20 @@ def check_is_local_mode_env_vars(failures):
 
 
 def check_spinner_frame(failures):
-    frame = spinner_frame()
-    if frame not in SPINNER_FRAMES:
-        failures.append(
-            f"spinner_frame() must return one of SPINNER_FRAMES; got {frame!r}"
-        )
+    def unexpected_wall_clock():
+        raise AssertionError("explicit spinner time must not read the wall clock")
 
-    original_time = _base.time.time
-    try:
-        _base.time.time = lambda: 0.0
-        if spinner_frame() != SPINNER_FRAMES[0]:
-            failures.append("spinner_frame() at t=0 must be the first frame")
-    finally:
-        _base.time.time = original_time
+    cases = ((0.0, 0), (0.249, 0), (0.25, 1), (2.25, 9), (2.5, 0))
+    with patch.object(_base, "time", SimpleNamespace(time=unexpected_wall_clock)):
+        for now, frame_index in cases:
+            if spinner_frame(now) != SPINNER_FRAMES[frame_index]:
+                failures.append(f"incorrect spinner frame at explicit time {now}")
+    for now, frame_index in cases:
+        with patch.object(_base, "time", SimpleNamespace(time=lambda now=now: now)):
+            if spinner_frame() != SPINNER_FRAMES[frame_index]:
+                failures.append(f"incorrect default spinner frame at time {now}")
+            if spinner_frame(None) != SPINNER_FRAMES[frame_index]:
+                failures.append(f"incorrect None spinner frame at time {now}")
 
 
 def check_safe_write_success_and_failure(failures):

@@ -188,9 +188,11 @@ def sanitize_state_key(key):
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
-def spinner_frame():
-    """The spinner glyph for "now", cycling through SPINNER_FRAMES at 4Hz."""
-    return SPINNER_FRAMES[int(time.time() * 4) % len(SPINNER_FRAMES)]
+def spinner_frame(now=None):
+    """The 4 Hz spinner glyph at now, defaulting to the wall clock."""
+    if now is None:
+        now = time.time()
+    return SPINNER_FRAMES[int(now * 4) % len(SPINNER_FRAMES)]
 
 
 def hostname():

@@ -23,6 +23,8 @@ import os
 import shutil
 import sys
 import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -46,6 +48,7 @@ _TRANSCRIPT = glob.glob(os.path.join(_PROJECTS, "*.jsonl"))[0]
 _SESSION_ID = os.path.basename(_TRANSCRIPT)[: -len(".jsonl")]
 
 import statusline_lib.server as server_module
+from statusline_lib import base
 from statusline_lib.nudge import read_ctx_used
 from statusline_lib.server import (
     _HANDLER_NAMES,
@@ -205,6 +208,21 @@ def check_every_render_kind_replies(failures):
         reply = server.handle_request({"kind": kind, "payload": payload})
         if not reply:
             failures.append(f"the {kind} kind produced no reply")
+
+
+def check_claude_spinner_uses_render_clock(failures):
+    clock = _FakeClock()
+    server = _server(clock=clock)
+    request = {"kind": "claude", "payload": _claude_payload()}
+    cases = ((1.7e9, 0.25, 0), (1.7e9, 0.5, 0), (1.7e9 + 0.25, 0.5, 1))
+    for render_now, wall_now, frame_index in cases:
+        clock.now = render_now
+        with patch.object(
+            base, "time", SimpleNamespace(time=lambda wall_now=wall_now: wall_now)
+        ):
+            reply = server.handle_request(request)
+        if not reply or reply[:1] != base.SPINNER_FRAMES[frame_index]:
+            failures.append(f"spinner ignored {render_now=} with {wall_now=}")
 
 
 def check_a_render_writes_the_client_fallback_file(failures):
@@ -389,6 +407,7 @@ def check_the_injectable_dependencies_all_have_defaults(failures):
 def check(failures):
     check_request_kinds_match_the_dispatch_table(failures)
     check_every_render_kind_replies(failures)
+    check_claude_spinner_uses_render_clock(failures)
     check_a_render_writes_the_client_fallback_file(failures)
     check_a_render_writes_the_wrap_nudge_occupancy_file(failures)
     check_a_render_requests_one_session_count_job_for_every_cwd(failures)

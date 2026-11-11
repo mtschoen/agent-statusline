@@ -56,10 +56,10 @@ support:
   `# aislop-ignore-next-line <rule> -- <one-line reason>` directive on the one
   offending line, never a repo-wide `rules:` entry and never a lowered
   `failBelow`. Every such site must state why. The tree currently has exactly
-  two, both `hallucinated-import` on `import statusline` (see
+  two, both `hallucinated-import` on `import statusline_client` (see
   `.aislop/config.yml` and issue #23); `aislop scan .` prints the suppression
   count, so a third one showing up is visible.
-- The pinned fork gate scores 96 against a floor of 90, with six
+- The pinned fork gate scores 95 against a floor of 90, with nine
   `complexity/file-too-large` findings. Check `aislop ci .` before pushing
   anything that adds a file or grows one past 400 lines.
 

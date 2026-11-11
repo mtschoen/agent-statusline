@@ -138,7 +138,7 @@ identity); fields are omitted when their data isn't available:
   a green **☯** - you're riding the wave to 100% right at the cutoff. A day-1
   prior shrinks both signals toward "on track" early in the window, so a fresh
   window doesn't read a wild projection off a tiny denominator. The per-hour walk
-  is cached to `~/.claude/.statusline-pace-hourly-cache-v1.json` with a 15s TTL.
+  is cached to `~/.claude/.statusline-pace-hourly-cache-v2.json` with a 15s TTL.
 
   The trailing-24h current-rate estimator was chosen empirically: a backtest
   (`scripts/backtest_pace.py`) replays candidate estimators against
@@ -525,12 +525,11 @@ kimi-code's built-in footer, which computes diff-vs-HEAD and upstream sync
 in-process and never puts them in the payload — ours reads the same numbers
 from the SWR gitref cache, so the badge can lag a change by one refresh
 cycle and is absent on a cold cache), the
-short `[session-id]` badge, the model badge, context as
-`usedK / windowK (P.P%)` (honest `???` denominator when `maxContextTokens`
-is 0/absent), the permission mode ONLY when it isn't the default `manual`
+short `[session-id]` badge, the model badge, the Fable quota pool summary when
+configured, the permission mode ONLY when it isn't the default `manual`
 (`yolo` in red, any other non-default mode in yellow), a `PLAN` badge
-when `planMode` is true, and a dim `vX.Y.Z` CLI-version badge from the
-payload's `version`.
+when `planMode` is true, a dim `vX.Y.Z` CLI-version badge from the
+payload's `version`, and the dim `ui Xms peak Yms` timing suffix.
 
 ### Antigravity CLI
 

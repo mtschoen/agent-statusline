@@ -7,20 +7,21 @@
 #
 # The two exceptions in the tree are inline `aislop-ignore-next-line` directives
 # (the fork's own per-line suppression, narrower than a repo-wide rules: entry) on
-# `import statusline` in kimi_statusline.py and qwen_statusline.py. The rule
+# `import statusline_client` in kimi_statusline.py and qwen_statusline.py. The rule
 # resolves local *packages* (directories with __init__.py) but not root-level
 # top-level modules, so it reads a real sibling file as a missing pip package.
 # There is no restructure short of turning the entry point into a package. Each
 # site carries its rationale; see issue #23.
 #
 # failBelow is 90, `aislop ci .` runs in CI and exits non-zero below it.
-# STANDING MARGIN WARNING: the repo scores 90 against a floor of 90 (headroom
-# is exhausted). Seven files exceed the 400-line code-quality limit
-# (pi-extension/renderer.ts, scripts/verify_badge.py,
-# scripts/verify_beacon_walker.py, scripts/verify_fable_quota.py,
-# scripts/verify_qwen_quota.py, statusline.py, and statusline_lib/pace.py)
-# and those warnings cost ten points. Split those files (or make a deliberate
-# call on the limit) before the next feature pushes the gate red again.
+# Nine files exceed the 400-line code-quality limit (flagged above 441 lines:
+# pi-extension/renderer.ts, scripts/verify_badge.py,
+# scripts/verify_beacon_walker.py, scripts/verify_codex_install.py,
+# scripts/verify_fable_quota.py, scripts/verify_server_loop.py,
+# scripts/verify_server_socket.py, scripts/verify_statusline_ctl_server.py,
+# and statusline_lib/sessions.py); the repo currently scores 95 against the
+# floor of 90. Split those files (or make a deliberate call on the limit)
+# before adding new oversized files that push the gate toward the floor.
 ci:
   failBelow: 90
 

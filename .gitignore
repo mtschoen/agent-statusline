@@ -6,7 +6,11 @@
 __pycache__/
 *.pyc
 
-.maintenance.json
+# .maintenance.json is tracked here: it records which maintenance findings
+# were actioned and which were deliberately rejected, and nothing regenerates
+# that. The negation is needed because the machine-wide excludes file ignores
+# it, and a repository .gitignore takes precedence over that.
+!.maintenance.json
 
 # Dev-tooling deps (aislop) — pinned via package.json + package-lock.json,
 # installed with `npm ci --ignore-scripts`; the tree itself is not committed.

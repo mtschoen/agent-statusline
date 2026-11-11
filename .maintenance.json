@@ -1,0 +1,68 @@
+{
+  "tasks": {
+    "project-maintenance": {
+      "runs": [
+        {
+          "automated": [
+            {
+              "action": "ran project-tracker checklist, stale-memory query, and manual hygiene survey",
+              "detail": "No stale memory, temp files, TODO/FIXME/XXX markers, empty directory husks, unpushed commits, agent-pointer drift, local-settings tracking, missing CI/aislop/on-save-hook configuration, or multi-remote drift found.",
+              "kind": "maintenance_checklist"
+            },
+            {
+              "action": "verified repository gates and CRLF checkout smoke test",
+              "detail": "python3 -m py_compile, ruff check ., ruff format --check ., aislop ci . (95/100), npm audit (0 vulnerabilities), and all 101 scripts/verify_*.py under 100% statusline_lib line coverage (4105/4105 statements) passed; install.bat and qwen-statusline-command.bat checked out with CRLF line terminators.",
+              "kind": "verification"
+            }
+          ],
+          "head": "757c7cfb0e569023102ce5b331c5ae8b33a7f7c5",
+          "rejected": [
+            {
+              "action": "did not add init.ps1, init.bat, or init.sh",
+              "detail": "The three-file post-clean recovery scaffold and its documentation would add a new operational mechanism without a demonstrated recovery failure.",
+              "kind": "clean_init_scripts_missing",
+              "reason": "Kept this maintenance PR small and reversible; the checklist finding needs separate review rather than an unrequested recovery path."
+            },
+            {
+              "action": "did not generate .claude/AISLOP.md",
+              "detail": "The aislop guidance is generated, gitignored host state (.claude/*) rather than reviewable repository content.",
+              "kind": "clean_init_aislop_docs_missing",
+              "reason": "No tracked change was appropriate in this PR worktree."
+            },
+            {
+              "action": "did not prune local or remote branches",
+              "detail": "37 local branches in the shared repo store and origin/feat/session-monitor belong to the governing checkout or remote; branch mutations cannot be represented as a reviewable file commit.",
+              "kind": "unmerged_branch",
+              "reason": "Outside the isolated worktree approval boundary; no local or remote destructive branch action was taken."
+            },
+            {
+              "action": "kept generated Python bytecode caches",
+              "detail": "Verification runs created regenerable __pycache__ directories under statusline_lib/ and scripts/.",
+              "kind": "junk_files",
+              "reason": "Default keep; gitignored and invisible to reviewers."
+            }
+          ],
+          "timestamp": "2026-11-11T00:05:00Z",
+          "user_authorized": [
+            {
+              "action": "made the maintenance breadcrumb durable and reviewable",
+              "detail": "Replaced the .maintenance.json ignore rule in .gitignore with an explicit !.maintenance.json negation and tracked this run's action log.",
+              "kind": "clean_init_maintenance_json_ignored"
+            },
+            {
+              "action": "standardized batch-script checkout line endings",
+              "detail": "Added *.bat text eol=crlf to .gitattributes and verified install.bat and qwen-statusline-command.bat check out with CRLF.",
+              "kind": "clean_init_gitattributes_missing"
+            },
+            {
+              "action": "aligned README.md, AGENTS.md, and .aislop/config.yml with current code",
+              "detail": "Updated README.md pace cache filename (.statusline-pace-hourly-cache-v2.json) and Kimi field list (removed dropped context block, added Fable quota and timing suffix); updated AGENTS.md and .aislop/config.yml suppression target (import statusline_client) and current aislop score/oversized-file counts.",
+              "kind": "docs_content_drift"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "version": 1
+}

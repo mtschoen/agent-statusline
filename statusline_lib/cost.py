@@ -27,7 +27,7 @@ from datetime import datetime
 from .cost_walk import _walk_one_transcript, new_walk_accumulator, summarize_walk
 from .cost_walk import fold_transcript_lines as fold_transcript_lines
 
-# Per-MTok rates, verified 2026-10-02 against
+# Per-MTok rates, verified 2026-11-16 against
 # https://platform.claude.com/docs/en/about-claude/pricing. Family defaults;
 # _VERSION_PRICES overrides them for versions whose published price differs.
 _RATES = {
@@ -37,15 +37,22 @@ _RATES = {
     "haiku": (1.0, 5.0),
 }
 
-# Cache hits bill at 0.1x base input except on Fable 5.1 / Mythos 5.1 (0.025x)
-# and Opus 5.5 (0.05x).
+# Cache hits bill at 0.1x base input except on Fable 5.1/5.2 and Mythos 5.1/5.2
+# (0.025x) and Opus 5.5 and Sonnet 5.5 (0.05x).
 CACHE_READ_MULT = 0.1
+
+_HAIKU_5_5_RE = re.compile(r"haiku-5[-.]5")
+_HAIKU_5_5_TIER_TOKENS = 100_000
+_HAIKU_5_5_HIGH_ROW = (0.50, 2.50, CACHE_READ_MULT)
 
 # (pattern, input_per_mtok, output_per_mtok, cache_read_multiplier), first match
 # wins. "sonnet-5" does NOT match "claude-sonnet-4-5". Sonnet 5 and 5.5 bill
-# $2/$10: the introductory price became the standard one and the planned
-# 2026-09-01 step to $3/$15 never happened.
+# $2/$10 ($0.10/MTok 0.05x cache reads on 5.5, $0.20/MTok 0.1x on 5): the
+# introductory price became the standard one and the planned 2026-09-01 step to
+# $3/$15 never happened. Haiku 5.5 bills $0.10/$0.50 up to 100,000 prompt tokens
+# per request and $0.50/$2.50 above 100,000 (both with 0.1x cache reads).
 _VERSION_PRICES = (
+    (re.compile(r"(fable|mythos)-5[-.]2"), 8.0, 40.0, 0.025),
     (re.compile(r"(fable|mythos)-5[-.]1"), 10.0, 50.0, 0.025),
     (re.compile(r"opus-5[-.]5"), 4.0, 20.0, 0.05),
     (
@@ -54,7 +61,9 @@ _VERSION_PRICES = (
         75.0,
         CACHE_READ_MULT,
     ),
+    (re.compile(r"sonnet-5[-.]5"), 2.0, 10.0, 0.05),
     (re.compile(r"sonnet-5(?:-|\[|$)"), 2.0, 10.0, CACHE_READ_MULT),
+    (_HAIKU_5_5_RE, 0.10, 0.50, CACHE_READ_MULT),
     (re.compile(r"haiku-3-5|3-5-haiku"), 0.8, 4.0, CACHE_READ_MULT),
 )
 
@@ -115,14 +124,38 @@ def _written_ttl_seconds(usage):
     return TTL_1H_SECONDS
 
 
-def _price_row(model_id):
+def _prompt_tokens(usage):
+    """Prompt token count for request-tier pricing (input + cache read + write).
+
+    Output tokens do not count toward prompt length. When the flat
+    `cache_creation_input_tokens` total is absent, falls back to the sum of the
+    `ephemeral_{5m,1h}_input_tokens` breakdown.
+    """
+    if not usage:
+        return 0
+    creation = usage.get("cache_creation") or {}
+    write = int(usage.get("cache_creation_input_tokens") or 0) or (
+        int(creation.get("ephemeral_5m_input_tokens") or 0)
+        + int(creation.get("ephemeral_1h_input_tokens") or 0)
+    )
+    return (
+        int(usage.get("input_tokens") or 0)
+        + int(usage.get("cache_read_input_tokens") or 0)
+        + write
+    )
+
+
+def _price_row(model_id, usage=None):
     """(input_per_mtok, output_per_mtok, cache_read_multiplier) for a model id.
 
     A matching _VERSION_PRICES row wins; otherwise the ordered family substring
     match applies (first hit wins, mirroring agent-walker SPEC.md):
-    fable/mythos -> opus -> haiku -> generic sonnet.
+    fable/mythos -> opus -> haiku -> generic sonnet. Haiku 5.5 switches to its
+    >100k-prompt tier when `usage`'s prompt tokens exceed _HAIKU_5_5_TIER_TOKENS.
     """
     mid = (model_id or "").lower()
+    if _HAIKU_5_5_RE.search(mid) and _prompt_tokens(usage) > _HAIKU_5_5_TIER_TOKENS:
+        return _HAIKU_5_5_HIGH_ROW
     for pattern, inp_rate, out_rate, read_mult in _VERSION_PRICES:
         if pattern.search(mid):
             return inp_rate, out_rate, read_mult
@@ -171,7 +204,7 @@ def _cost_for_turn(usage, model_id):
     against ~/.claude.json's authoritative per-model costUSD. Cache writes are
     billed by TTL via _write_cost (5m at 1.25x, 1h at 2.0x).
     """
-    inp_rate, out_rate, read_mult = _price_row(model_id)
+    inp_rate, out_rate, read_mult = _price_row(model_id, usage)
     i = int(usage.get("input_tokens") or 0)
     r = int(usage.get("cache_read_input_tokens") or 0)
     o = int(usage.get("output_tokens") or 0)
@@ -212,7 +245,7 @@ def _accumulate_assistant_turn(entry, acc, seen_ids):
         acc["last_model"] = model_id
     rate_model = model_id or acc["last_model"]
     acc["cost"] += _cost_for_turn(u, rate_model)
-    inp_rate, out_rate, read_mult = _price_row(rate_model)
+    inp_rate, out_rate, read_mult = _price_row(rate_model, u)
     acc["read_cost"] += r * inp_rate * read_mult / 1_000_000.0
     acc["write_cost"] += _write_cost(u, inp_rate)
     # The other two cost dimensions, so the full breakdown reconciles to total:

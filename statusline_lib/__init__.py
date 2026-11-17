@@ -19,9 +19,12 @@ charge match the canonical constants in ~/.claude/CLAUDE.md ("Cost-estimation
 formula") and were verified against ~/.claude.json's authoritative per-model
 costUSD: our formula matches the harness to the penny across the fleet (every
 deviating project reconciles exactly once 1-hour writes bill at 2.0x). Rates
-were re-verified 2026-10-02 against the published pricing page (per-version
-rows: Opus 5.5 $4/$20 with 0.05x cache reads, Fable 5.1 0.025x cache reads,
-Sonnet 5 and 5.5 $2/$10). The Opus 1M-context tier doubling is NOT modeled
+were re-verified 2026-11-16 against https://platform.claude.com/docs/en/about-claude/pricing
+(per-version rows: Fable/Mythos 5.2 $8/$40 and 5.1 $10/$50 with 0.025x cache
+reads, Opus 5.5 $4/$20 with 0.05x cache reads, Sonnet 5.5 $2/$10 with 0.05x
+cache reads, Sonnet 5 $2/$10 with 0.1x cache reads, and Haiku 5.5 $0.10/$0.50
+up to 100,000 prompt tokens per request and $0.50/$2.50 above 100,000 with
+0.1x cache reads). The Opus 1M-context tier doubling is NOT modeled
 because the harness does not apply it (official "Long context pricing": the
 full 1M window bills at standard rates).
 

@@ -280,12 +280,12 @@ def _check_format_cache_read_cost_not_passed_through_fmt(failures):
 
 
 def _check_model_rates(failures):
-    # Published rates, verified 2026-10-02 against
-    # https://platform.claude.com/docs/en/about-claude/pricing. Fable bills
-    # $10/$50 (before the fable row existed _rates_for fell back to sonnet and
-    # under-estimated 3.33x); Opus 5.5 is $4/$20; Sonnet 5 and 5.5 are $2/$10
-    # with no date step; Opus 4 / 4.1 are $15/$75. "sonnet-5" must NOT catch
-    # "sonnet-4-5". Cache reads: 0.025x on Fable 5.1, 0.05x on Opus 5.5.
+    # Published rates, verified 2026-11-16 against
+    # https://platform.claude.com/docs/en/about-claude/pricing. Fable 5 bills
+    # $10/$50, Fable 5.2 $8/$40; Opus 5.5 is $4/$20; Sonnet 5 and 5.5 are $2/$10;
+    # Haiku 5.5 base is $0.10/$0.50; Opus 4 / 4.1 are $15/$75. "sonnet-5" must
+    # NOT catch "sonnet-4-5". Cache reads: 0.025x on Fable 5.1/5.2, 0.05x on
+    # Opus 5.5 and Sonnet 5.5.
     from statusline_lib.cost import _price_row, _rates_for
 
     # (model_id, expected input, output, cache read multiplier)
@@ -294,9 +294,13 @@ def _check_model_rates(failures):
         ("claude-fable-5[1m]", 10.0, 50.0, 0.1),
         ("claude-fable-5-1", 10.0, 50.0, 0.025),
         ("claude-fable-5.1", 10.0, 50.0, 0.025),
+        ("claude-fable-5-2", 8.0, 40.0, 0.025),
+        ("claude-fable-5.2", 8.0, 40.0, 0.025),
         ("claude-mythos-preview", 10.0, 50.0, 0.1),
         ("claude-mythos-5-1", 10.0, 50.0, 0.025),
         ("claude-mythos-5.1", 10.0, 50.0, 0.025),
+        ("claude-mythos-5-2", 8.0, 40.0, 0.025),
+        ("claude-mythos-5.2", 8.0, 40.0, 0.025),
         ("claude-opus-5-5", 4.0, 20.0, 0.05),
         ("claude-opus-5.5", 4.0, 20.0, 0.05),
         ("claude-opus-5", 5.0, 25.0, 0.1),
@@ -312,9 +316,12 @@ def _check_model_rates(failures):
         ("claude-opus-4-5@20251101", 5.0, 25.0, 0.1),
         ("us.anthropic.claude-opus-4-5-20251101-v1:0", 5.0, 25.0, 0.1),
         ("claude-sonnet-5", 2.0, 10.0, 0.1),
-        ("claude-sonnet-5-5", 2.0, 10.0, 0.1),
+        ("claude-sonnet-5-5", 2.0, 10.0, 0.05),
+        ("claude-sonnet-5.5", 2.0, 10.0, 0.05),
         ("claude-sonnet-4-6", 3.0, 15.0, 0.1),
         ("claude-sonnet-4-5", 3.0, 15.0, 0.1),
+        ("claude-haiku-5-5", 0.10, 0.50, 0.1),
+        ("claude-haiku-5.5", 0.10, 0.50, 0.1),
         ("claude-haiku-4-5-20251001", 1.0, 5.0, 0.1),
         ("claude-3-5-haiku-20241022", 0.8, 4.0, 0.1),
         ("totally-unknown-model", 3.0, 15.0, 0.1),  # sonnet fallback

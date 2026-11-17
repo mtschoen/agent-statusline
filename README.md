@@ -99,8 +99,9 @@ identity); fields are omitted when their data isn't available:
   Code's stdin payload only carries per-turn cache data, so the script walks the
   JSONL files to get a session-wide number). Each token count is followed by its
   cumulative session cost in parentheses, colored to match its figure's identity.
-  Costs are model-accurate (summed per turn at each turn's model rate, including
-  subagent transcripts, matching the token totals).
+  Costs are model-accurate (summed per turn at each turn's model and request-tier
+  rate, including Haiku 5.5's >100k-prompt tier, version-specific cache-read
+  multipliers, and subagent transcripts, matching the token totals).
 - **TTL evictions** - a loud red `⚠ TTL:N (~$X.XX)` segment, shown only
   when the session had cache evictions. An eviction is a parent-session turn
   after the first that wrote >=1000 cache tokens after an idle gap longer than
@@ -108,8 +109,9 @@ identity); fields are omitted when their data isn't available:
   usage breakdown; with no timestamps nothing counts). Quick rewrites right
   after the prior turn (compaction, tool-reorder busts) are deliberately not
   counted as TTL. `~$X.XX` is the rewrite's write cost at its real TTL
-  multiplier (1.25x for 5m, 2x for 1h) minus what a warm read (0.1x) would
-  have cost. Subagent transcripts are excluded.
+  multiplier (1.25x for 5m, 2x for 1h) minus what a warm read (at the model's
+  cache-read multiplier: 0.1x default, 0.05x on Opus 5.5 and Sonnet 5.5, 0.025x
+  on Fable/Mythos 5.1 and 5.2) would have cost. Subagent transcripts are excluded.
 - **Quota** - labeled `5h:` and `wk:`, your 5-hour and 7-day Claude Code
   rate-limit utilization. Each is followed by a **pace projection** in
   absolute hours: `+0.4h` means you're on track to finish the window with 24

@@ -5,11 +5,9 @@ other key in settings files is preserved verbatim, and pre-existing extension
 loader files are replaced only if needed. If all requested targets already match
 what we'd write, it reports "already current" and exits without touching files.
 
-For Claude/Qwen/Antigravity, the two statuslines are written together because
-they are paired -- the lead and per-agent renderings share formatting code, so
-installing one without the other gives a mismatched UI. The nudge hook is the
-consumer of the per-session occupancy file the statusline produces, so it
-installs in the same pass for those CLI settings.
+Per-agent rows come from the Claude Code mod or from subagentStatusLine. The
+nudge hook consumes the per-session occupancy file the statusline produces, so
+it installs in the same pass for those CLI settings.
 
 Platform support:
   --platform claude       (default) Installs to ~/.claude/settings.json
@@ -39,6 +37,7 @@ from statusline_lib.claude_family_install import (
     resident_server_script_targets,
     statusline_family_already_current,
 )
+from statusline_lib.claude_mod_install import register_agent_row_mod
 from statusline_lib.codex_install import codex_config_current, merge_codex_config
 from statusline_lib.kimi_install import kimi_config_current, merge_kimi_config
 from statusline_lib.nudge_install import _nudge_command, _nudge_markers
@@ -236,13 +235,31 @@ def _install_pi(repo, dry_run):
     return 0
 
 
+def _load_settings_checked(settings_path):
+    """(settings, None), or (None, message) so the caller aborts, never clobbers."""
+    try:
+        return load_settings(settings_path), None
+    except (json.JSONDecodeError, ValueError) as e:
+        return None, (
+            f"error: could not parse {settings_path}: {e}\n"
+            "  refusing to overwrite a malformed file; fix or move it"
+        )
+    except OSError as e:
+        return None, f"error: could not read {settings_path}: {e}"
+
+
 def _install_claude_family(
-    repo, dry_run, platform, settings_path, session_label, on_installed=None
+    repo,
+    dry_run,
+    platform,
+    settings_path,
+    session_label,
+    on_installed=None,
+    agent_rows_by_mod=False,
 ):
-    """Install statusLine + subagentStatusLine + nudge hook + SessionStart
-    ensure-server hook for a Claude-settings.json-shaped platform (Claude
-    Code or Antigravity CLI -- see statusline_lib.claude_family_install for
-    why the merge logic itself lives there instead of here)."""
+    """Install statusLine + nudge and ensure-server hooks, plus subagentStatusLine
+    unless `agent_rows_by_mod`, for a Claude-settings.json platform (merge logic
+    lives in statusline_lib.claude_family_install)."""
     main_target, subagent_target, main_command, subagent_command = (
         _commands_for_platform(repo, platform=platform)
     )
@@ -261,23 +278,16 @@ def _install_claude_family(
         print("  (is --repo pointing at a complete checkout?)", file=sys.stderr)
         return 1
 
-    try:
-        settings = load_settings(settings_path)
-    except (json.JSONDecodeError, ValueError) as e:
-        print(f"error: could not parse {settings_path}: {e}", file=sys.stderr)
-        print(
-            "  refusing to overwrite a malformed settings file -- fix or move it first",
-            file=sys.stderr,
-        )
-        return 1
-    except OSError as e:
-        # Unreadable settings file: report the cause and abort rather than clobber it.
-        print(f"error: could not read {settings_path}: {e}", file=sys.stderr)
+    settings, problem = _load_settings_checked(settings_path)
+    if problem:
+        print(problem, file=sys.stderr)
         return 1
 
     desired_statusline, desired_subagent = desired_statusline_entries(
         main_command, subagent_command, STATUSLINE_REFRESH_SECONDS
     )
+    if agent_rows_by_mod:
+        desired_subagent = subagent_command = None
     already_current = statusline_family_already_current(
         settings, desired_statusline, desired_subagent, *hook_args
     )
@@ -317,7 +327,10 @@ def _install_claude_family(
 
 
 def _install_claude(repo, dry_run):
-    """Install statusLine + subagentStatusLine + nudge hook for Claude Code."""
+    """Install the Claude Code statusline; agent rows via mod when it registers."""
+    # Register first: `claude plugin install` writes enabledPlugins into settings.json.
+    by_mod, line = register_agent_row_mod(repo, dry_run=dry_run)
+    print(line)
     return _install_claude_family(
         repo,
         dry_run,
@@ -325,6 +338,7 @@ def _install_claude(repo, dry_run):
         settings_path=os.path.expanduser("~/.claude/settings.json"),
         session_label="Claude Code",
         on_installed=_report_walker,
+        agent_rows_by_mod=by_mod,
     )
 
 
@@ -339,18 +353,9 @@ def _install_qwen(repo, dry_run):
         print("  (is --repo pointing at a complete checkout?)", file=sys.stderr)
         return 1
 
-    try:
-        settings = load_settings(settings_path)
-    except (json.JSONDecodeError, ValueError) as e:
-        print(f"error: could not parse {settings_path}: {e}", file=sys.stderr)
-        print(
-            "  refusing to overwrite a malformed settings file -- fix or move it first",
-            file=sys.stderr,
-        )
-        return 1
-    except OSError as e:
-        # Unreadable settings file: report the cause and abort rather than clobber it.
-        print(f"error: could not read {settings_path}: {e}", file=sys.stderr)
+    settings, problem = _load_settings_checked(settings_path)
+    if problem:
+        print(problem, file=sys.stderr)
         return 1
 
     already_current = _qwen_settings_current(settings, qwen_command)
@@ -380,7 +385,7 @@ def _install_qwen(repo, dry_run):
 
 
 def _install_antigravity(repo, dry_run):
-    """Install statusLine + subagentStatusLine + nudge hook for Antigravity CLI."""
+    """Install statusLine, subagentStatusLine and the nudge hook for Antigravity."""
     return _install_claude_family(
         repo,
         dry_run,

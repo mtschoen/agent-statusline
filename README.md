@@ -376,17 +376,29 @@ is:
 }
 ```
 
-Two scripts are needed because Claude Code dispatches `statusLine` to the lead
-session and `subagentStatusLine` to each row in the agent panel - wiring only
-one leaves the other half of the UI on the default rendering. Omitting
-`subagentStatusLine` keeps Claude Code's default `name · description · token
-count` rendering in the agent panel.
+Claude Code dispatches `statusLine` to the lead session. The agent panel rows
+come from one of two places (see [Per-agent status lines](#per-agent-status-lines)):
+on Claude Code 2.1.326 and later the installer registers the `claude-mod` mod
+and writes no `subagentStatusLine`, so the block above is the right hand-edit
+only on older builds. Omitting `subagentStatusLine` on those builds keeps
+Claude Code's default `name · description · token count` rendering in the
+agent panel.
+
+To remove the mod by hand:
+
+```sh
+claude plugin uninstall agent-statusline-rows@agent-statusline
+claude plugin marketplace remove agent-statusline
+```
+
+Then rerun the installer on a build below 2.1.326, or restore the
+`subagentStatusLine` key above by hand.
 
 `statusLine.refreshInterval` (`install.py` writes `3`) repaints the lead's
 footer every N seconds in addition to the normal event-driven updates. Without
 it, the footer only redraws on lead-session activity (a new prompt, a tool
 call) - so while you're idle waiting on a background Agent Teams teammate
-(see [Coverage gap: Agent Teams](#per-agent-status-lines) above), the
+(see [Agent Teams](#per-agent-status-lines) above), the
 `teammates:` line and any other time-based segment freeze at whatever they
 showed on the last redraw and never move. This is a harness-level setting, not
 script content, so unlike editing the `.py`/`.sh` files themselves, **it
@@ -665,37 +677,49 @@ stale duration.
 
 ### Per-agent status lines
 
-When `subagentStatusLine` is configured, each row in the agent panel below
-the prompt is replaced with `<status icon> <model badge> <description> |
-context | cache | cost | elapsed`, computed by walking that agent's own
-JSONL transcript at
-`~/.claude/projects/<slug>/<sessionId>/subagents/agent-<agentId>.jsonl`.
+Each row in the agent panel below the prompt reads `<status icon> <model
+badge> <description> | context | cache | cost | elapsed`. Where the rows come
+from depends on the Claude Code build:
+
+- **2.1.326 and later: the mod.** The installer registers the `claude-mod`
+  mod (`agent-statusline-rows`, from this checkout) and drops
+  `subagentStatusLine`. The mod hooks `ui.render` for each agent row and sets
+  its body from pure TypeScript formatters, using only the data the engine
+  hands it; it reads no transcript. Classic subagents and
+  [Agent Teams](https://code.claude.com/docs/en/agent-teams) teammates both get
+  rows. The installer prints `agent rows: mod agent-statusline-rows` when it
+  registered the mod; `--dry-run` reads the Claude Code version and registers
+  nothing.
+- **Below 2.1.326, or when registration fails: `subagentStatusLine`.** The
+  installer keeps writing the key, the statusline walks that agent's own JSONL
+  transcript at
+  `~/.claude/projects/<slug>/<sessionId>/subagents/agent-<agentId>.jsonl`,
+  and the installer prints `agent rows: subagentStatusLine (<reason>)`. This
+  path never fires for teammates.
+- **`CLAUDE_CONFIG_DIR` set to another directory.** The installer skips mod
+  registration and writes `subagentStatusLine` only in `~/.claude/settings.json`.
+  It leaves the active configuration unchanged, so this install does not
+  provide agent rows there. A literal `~` in the variable is a directory
+  name; use the absolute path to the default directory to target it explicitly.
+
+On the main statusline, line 3 carries a `teammates: <icon> name badge $cost,
+...` summary either way (read from `~/.claude/teams/<name>/config.json` and
+each teammate's transcript by `statusline_lib/teams.py`).
+
+Antigravity shares the settings merge and keeps `subagentStatusLine`.
+
 The status icon is colored (green ✓ complete, red ✗ failed, yellow ●
-running, mauve ○ queued); the model badge is magenta for Opus, cyan for
-Sonnet, blue for Haiku, green for Fable. Elapsed is dropped once the row
-reaches a terminal state.
+running, mauve ○ queued); a row whose engine status is `waiting` or `idle`
+shows the pause mark. The model badge is magenta for Opus, cyan for Sonnet,
+blue for Haiku, green for Fable. Elapsed is dropped once the row reaches a
+terminal state. The same color thresholds apply per agent. The quota field is
+omitted - it's account-global, identical for every agent, so it would just
+clutter the panel.
 
-The same color thresholds apply per agent. The quota field is omitted -
-it's account-global, identical for every agent, so it would just clutter
-the panel. Cost is derived from per-Mtok rates (the per-task payload doesn't
-carry `cost.total_cost_usd`); accuracy is within a few percent of `/usage`
-for non-Opus-1M turns.
-
-**Coverage gap: Agent Teams.** `subagentStatusLine` only fires for classic
-Task-tool subagents (`type: local_agent` in the payload's `tasks[]`). It is
-never invoked for [Agent Teams](https://code.claude.com/docs/en/agent-teams)
-teammates (`run_in_background: true` + a `name`, under
-`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`) - confirmed empirically 2026-07-02: a
-live, addressable teammate never touched
-`.subagent-statusline-input.log` even once, despite Claude Code updating that
-teammate's own transcript in real time. There is no documented hook for that
-panel row, so it can't be intercepted. As a workaround, the **main**
-statusline's line 3 renders a `teammates: <icon> name badge $cost, ...`
-summary instead, reading `~/.claude/teams/<name>/config.json` and each
-teammate's transcript JSONL directly (`statusline_lib/teams.py`). It won't
-replace the default per-row rendering in the panel, but it gives live
-visibility into teammate cost/activity from a mechanism that's actually
-invoked reliably.
+A mod row carries no beacon ETA and no `LOCAL` prefix, and its context figure
+is the engine's token count (the last request's input plus all output so far)
+over the engine's context window. Cost comes from the engine's per-agent cost
+figure.
 
 ### Requirements
 
@@ -706,8 +730,9 @@ invoked reliably.
   Codex and Kimi installers additionally need 3.11+ (`tomllib`) and say so.
 - Claude Code v2.1+ (for the rich JSON payload - earlier versions only sent
   `model` / `session_id` / `cwd`).
-- Subagent statusline requires a Claude Code version that ships
-  `subagentStatusLine` (see [docs](https://code.claude.com/docs/en/statusline#subagent-status-lines)).
+- Per-agent rows need Claude Code 2.1.326 or later (the mod) or a build that
+  ships `subagentStatusLine` (see
+  [docs](https://code.claude.com/docs/en/statusline#subagent-status-lines)).
 - Optional: `pip install psutil` enables the `[N sessions]` warning on
   line 1. Without it the warning is suppressed; everything else works
   identically.

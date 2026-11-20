@@ -1,16 +1,16 @@
 # agent-statusline - Test Report
 
-`2026-11-16T18:03:26-08:00`
+`2026-11-19T22:15:41-08:00`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | maintain |
-| **Tests** | 102 total (102 passed, 0 failed, 0 skipped) |
-| **Git** | `48dbe24` (`pr-crew/direct-issue-28016-91949fc8`, working tree) |
-| **Coverage** | 4116/4116 statements (100%), 0 uncovered, 0 exclusion annotations |
-| **Lint** | ruff: 0 findings; aislop: 0 errors, 17 pre-existing warnings (score 95/100 over 182 files); 2 per-case suppressions, 0 documented exceptions |
-| **Dependencies** | npm audit: 3 moderate dev-only advisories (transitive hono <=4.13.15 under @schoen/aislop) |
+| **Tests** | 105 total (105 passed, 0 failed, 0 skipped) |
+| **Git** | `3d3c6e0` (`feat/agent-row-mod`, working tree) |
+| **Coverage** | 4172/4172 statements (100%), 0 uncovered, 0 exclusion annotations |
+| **Lint** | ruff: 0 findings; aislop: 0 errors, 17 warnings (score 95/100 over 192 files); 3 per-case suppressions |
+| **Dependencies** | npm audit: 0 vulnerabilities |
 
 ## Commands
 

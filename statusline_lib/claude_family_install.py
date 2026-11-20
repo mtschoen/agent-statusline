@@ -75,10 +75,15 @@ def describe_statusline_family(
     main_command, subagent_command, nudge_command, server_command
 ):
     """Human-readable lines describing the four managed settings entries,
-    shared by install.py's already-current, dry-run, and updated reports."""
+    shared by install.py's already-current, dry-run, and updated reports.
+    A `subagent_command` of None means the agent rows come from the mod."""
+    if subagent_command is None:
+        agent_rows = "  agent rows: mod agent-statusline-rows"
+    else:
+        agent_rows = f"  subagentStatusLine: {subagent_command}"
     return (
         f"  statusLine:         {main_command}  (refresh {STATUSLINE_REFRESH_SECONDS}s)",
-        f"  subagentStatusLine: {subagent_command}",
+        agent_rows,
         f"  UserPromptSubmit:   {nudge_command}",
         f"  SessionStart:       {server_command}",
     )
@@ -120,9 +125,12 @@ def merge_statusline_family_settings(
 ):
     """Mutate `settings` in place: install statusLine + subagentStatusLine +
     the nudge hook + (when given) the server hook, preserving every other
-    key."""
+    key. A `desired_subagent` of None removes subagentStatusLine."""
     settings["statusLine"] = desired_statusline
-    settings["subagentStatusLine"] = desired_subagent
+    if desired_subagent is None:
+        settings.pop("subagentStatusLine", None)
+    else:
+        settings["subagentStatusLine"] = desired_subagent
     _merge_nudge_hook(settings, nudge_markers, nudge_command)
     if server_markers is not None:
         _merge_server_hook(settings, server_markers, server_command)

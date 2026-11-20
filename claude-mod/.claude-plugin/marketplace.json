@@ -1,0 +1,5 @@
+{
+  "name": "agent-statusline",
+  "owner": { "name": "agent-statusline" },
+  "plugins": [{ "name": "agent-statusline-rows", "source": "./" }]
+}

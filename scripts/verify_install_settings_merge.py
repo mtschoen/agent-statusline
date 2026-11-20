@@ -32,6 +32,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 import installer as install
+from scripts._install_stubs import fake_home as _fake_home
+from scripts._install_stubs import registration as _registration
 from scripts._server_wait_helpers import server_json_appeared
 from statusline_lib.claude_family_install import (
     desired_statusline_entries,
@@ -217,30 +219,12 @@ def _check_already_current_requires_every_piece(failures):
 # ---- install.py end-to-end smoke -------------------------------------------
 
 
-@contextlib.contextmanager
-def _fake_home():
-    """Point os.path.expanduser at an isolated temp HOME so the smoke test
-    never touches the real ~/.claude or ~/.gemini."""
-    with tempfile.TemporaryDirectory(prefix="statusline-fake-home-") as home:
-        real_expanduser = os.path.expanduser
-
-        def fake_expanduser(path):
-            if path == "~" or path.startswith(("~/", "~\\")):
-                return home + path[1:]
-            return real_expanduser(path)
-
-        os.path.expanduser = fake_expanduser
-        try:
-            yield home
-        finally:
-            os.path.expanduser = real_expanduser
-
-
 def _check_install_claude_smoke(failures):
     # Assertions must stay inside the fake-home scope -- TemporaryDirectory
     # deletes the tree on exit, so checking os.path.exists afterward would
     # always report False regardless of what install.py actually wrote.
-    with _fake_home() as home:
+    unavailable = (False, "agent rows: subagentStatusLine (claude not found on PATH)")
+    with _fake_home() as home, _registration(unavailable):
         with contextlib.redirect_stdout(io.StringIO()):
             code = install._install_claude(REPO, dry_run=False)
         if code != 0:

@@ -60,6 +60,9 @@ _RENDER_PATH_FILES += [
     and f
     not in (
         "codex_install.py",
+        # Install modules run the claude CLI at install time, outside the
+        # render path.
+        "claude_mod_install.py",
         "nudge_install.py",
         # process_safe.py implements the bounded-timeout replacement for
         # subprocess.run/Popen this scan exists to enforce elsewhere (its

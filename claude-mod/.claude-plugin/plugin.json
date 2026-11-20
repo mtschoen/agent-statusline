@@ -1,0 +1,5 @@
+{
+  "name": "agent-statusline-rows",
+  "version": "0.1.0",
+  "description": "Draws Claude Code's per-agent rows with model badge, context, cache, cost and elapsed time."
+}

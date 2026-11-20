@@ -55,10 +55,14 @@ support:
   narrowest mechanism that exists: an inline
   `# aislop-ignore-next-line <rule> -- <one-line reason>` directive on the one
   offending line, never a repo-wide `rules:` entry and never a lowered
-  `failBelow`. Every such site must state why. The tree currently has exactly
-  two, both `hallucinated-import` on `import statusline_client` (see
-  `.aislop/config.yml` and issue #23); `aislop scan .` prints the suppression
-  count, so a third one showing up is visible.
+  `failBelow`. Every such site must state why. Directive sites today: two Python
+  `import statusline_client` lines (see `.aislop/config.yml` and issue #23)
+  and three imports of the engine-provided `'claude-code'` module in
+  `claude-mod/hooks/` (a mod API the Claude Code engine supplies at load time,
+  not an npm package). `aislop scan .` prints "Suppressed N finding(s)" for the
+  directives that actually silence a finding; the Python sites currently
+  silence nothing, so it prints 3. A rise in that count means a new
+  suppression.
 - The pinned fork gate scores 95 against a floor of 90, with nine
   `complexity/file-too-large` findings. Check `aislop ci .` before pushing
   anything that adds a file or grows one past 400 lines.
@@ -253,7 +257,22 @@ inherited at Claude Code launch. Two consequences when debugging:
 - To change behavior live (no restart), go through `statusline_ctl.py set` /
   `reset`, not the env block.
 
-## subagentStatusLine does not cover Agent Teams teammates
+## Agent rows: the mod, and the subagentStatusLine gap for teammates
+
+On Claude Code 2.1.326 and later the installer registers `claude-mod/` (the
+`agent-statusline-rows` mod, `statusline_lib/claude_mod_install.py`) and drops
+`subagentStatusLine`; the mod draws rows for subagents AND teammates from the
+engine's own data. The gap below applies only to the `subagentStatusLine`
+path, still used on older builds or when registration fails.
+
+**Two renderers, one format.** The Python formatters and
+`claude-mod/hooks/format.ts` must agree. After any formatting change in the
+Python formatters, make the matching change in `claude-mod/hooks/format.ts`;
+the mod's tests hold the TypeScript to cases generated from Python. Generate
+them into a temporary mod copy with
+`python scripts/verify_claude_mod_parity.py --write <path>/claude-mod/hooks/parity-cases.ts`,
+then run `claude plugin test <path>/claude-mod`; this is a local-only check
+(CI has no `claude` binary), see `SMOKE.md`.
 
 `subagentStatusLine` is documented for classic Task-tool subagents only
 (`/en/sub-agents`). Agent Teams teammates (`run_in_background: true` + a

@@ -34,3 +34,24 @@ try {
 
 The temporary home may be kept for inspection. No running Codex restart is
 needed to verify installer preservation.
+
+## Agent row mod
+
+The mod in `claude-mod/` draws Claude Code's agent rows. Validation is local
+and touches no Claude Code configuration. The test uses a temporary copy so
+its generated Python/TypeScript parity input never enters the checkout; run
+both from the repository root.
+
+```sh
+scratch=$(mktemp -d)
+cp -R claude-mod "$scratch/claude-mod"
+python scripts/verify_claude_mod_parity.py --write "$scratch/claude-mod/hooks/parity-cases.ts"
+claude plugin validate "$scratch/claude-mod"
+claude plugin test "$scratch/claude-mod"
+```
+
+On-screen check, owner attended, after the installer has run on the machine:
+open a new Claude Code session, then start one subagent and one named
+teammate at the top of a turn. Both must have a row with icon, badge,
+description, context, cache, cost and elapsed in the usual colors, and Claude
+Code must show no startup warning about `subagentStatusLine`.

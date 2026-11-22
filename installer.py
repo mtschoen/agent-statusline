@@ -10,7 +10,7 @@ nudge hook consumes the per-session occupancy file the statusline produces, so
 it installs in the same pass for those CLI settings.
 
 Platform support:
-  --platform claude       (default) Installs to ~/.claude/settings.json
+  --platform claude       (default) Installs settings.json in CLAUDE_CONFIG_DIR (empty: cwd; unset: ~/.claude)
   --platform qwen         Installs to ~/.qwen/settings.json (ui.statusLine only)
   --platform both         Installs to both Claude and Qwen platforms
   --platform antigravity  Installs to ~/.gemini/antigravity-cli/settings.json
@@ -37,7 +37,10 @@ from statusline_lib.claude_family_install import (
     resident_server_script_targets,
     statusline_family_already_current,
 )
-from statusline_lib.claude_mod_install import register_agent_row_mod
+from statusline_lib.claude_mod_install import (
+    claude_config_directory,
+    register_agent_row_mod,
+)
 from statusline_lib.codex_install import codex_config_current, merge_codex_config
 from statusline_lib.kimi_install import kimi_config_current, merge_kimi_config
 from statusline_lib.nudge_install import _nudge_command, _nudge_markers
@@ -51,15 +54,11 @@ from statusline_lib.platform_commands import (
     _qwen_command_for_platform,
 )
 from statusline_lib.qwen_install import _merge_qwen_statusline, _qwen_settings_current
-from statusline_lib.settings_io import atomic_write_settings, load_settings
-
-
-def _atomic_write_text(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+from statusline_lib.settings_io import (
+    atomic_write_settings,
+    atomic_write_text,
+    load_settings,
+)
 
 
 def _load_text(path):
@@ -187,7 +186,7 @@ def _install_toml_platform(repo, dry_run, platform):
         print(f"# would write to {config_path}")
         print(merged, end="")
         return 0
-    _atomic_write_text(config_path, merged)
+    atomic_write_text(config_path, merged)
     print(f"updated {config_path}\n{detail}")
     print(f"Open a new {session_label} session to pick it up.")
     return 0
@@ -228,7 +227,7 @@ def _install_pi(repo, dry_run):
         print(desired)
         return 0
 
-    _atomic_write_text(extension_path, desired)
+    atomic_write_text(extension_path, desired)
     print(f"updated {extension_path}")
     print(f"  loader:             {desired.strip()}")
     print("Open a new Pi session (or restart Pi) to pick it up.")
@@ -335,7 +334,9 @@ def _install_claude(repo, dry_run):
         repo,
         dry_run,
         platform="claude",
-        settings_path=os.path.expanduser("~/.claude/settings.json"),
+        settings_path=os.path.join(
+            claude_config_directory(os.environ), "settings.json"
+        ),
         session_label="Claude Code",
         on_installed=_report_walker,
         agent_rows_by_mod=by_mod,

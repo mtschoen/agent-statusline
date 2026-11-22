@@ -351,7 +351,7 @@ It's idempotent - re-run any time and it refreshes only the settings it owns
 preview the merged configuration without writing.
 
 Options:
-- `--platform claude`       (default) Installs to `~/.claude/settings.json`
+- `--platform claude`       (default) Installs `settings.json` in `CLAUDE_CONFIG_DIR`. An empty value selects the working directory; an unset variable selects `~/.claude`.
 - `--platform antigravity`  Installs to `~/.gemini/antigravity-cli/settings.json`
 - `--platform qwen`         Installs to `~/.qwen/settings.json`
 - `--platform both`         Installs to both Claude and Qwen
@@ -697,10 +697,11 @@ from depends on the Claude Code build:
   and the installer prints `agent rows: subagentStatusLine (<reason>)`. This
   path never fires for teammates.
 - **`CLAUDE_CONFIG_DIR` set to another directory.** The installer skips mod
-  registration and writes `subagentStatusLine` only in `~/.claude/settings.json`.
-  It leaves the active configuration unchanged, so this install does not
-  provide agent rows there. A literal `~` in the variable is a directory
-  name; use the absolute path to the default directory to target it explicitly.
+  registration and writes `subagentStatusLine` in that directory's
+  `settings.json`, so classic subagents use the legacy row
+  renderer. This path never fires for teammates. A literal `~` in the variable
+  is a directory name; use the absolute path to the default directory to target
+  it explicitly.
 
 On the main statusline, line 3 carries a `teammates: <icon> name badge $cost,
 ...` summary either way (read from `~/.claude/teams/<name>/config.json` and

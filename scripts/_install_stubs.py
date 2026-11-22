@@ -12,7 +12,10 @@ import installer as install
 @contextlib.contextmanager
 def fake_home():
     """Point os.path.expanduser at an isolated temp HOME so a smoke test
-    never touches the real ~/.claude or ~/.gemini."""
+    never touches the real ~/.claude or ~/.gemini. CLAUDE_CONFIG_DIR is
+    unset inside the block: the installer honors it, so an inherited value
+    would redirect the Claude settings away from the temp HOME."""
+    saved_config_directory = os.environ.pop("CLAUDE_CONFIG_DIR", None)
     with tempfile.TemporaryDirectory(prefix="statusline-fake-home-") as home:
         real_expanduser = os.path.expanduser
 
@@ -26,6 +29,8 @@ def fake_home():
             yield home
         finally:
             os.path.expanduser = real_expanduser
+            if saved_config_directory is not None:
+                os.environ["CLAUDE_CONFIG_DIR"] = saved_config_directory
 
 
 @contextlib.contextmanager

@@ -136,7 +136,8 @@ def check_commands(failures):
 def check_config_directory(failures):
     expected = (
         False,
-        "agent rows: active CLAUDE_CONFIG_DIR unchanged; default settings only",
+        "agent rows: mod registration skipped for CLAUDE_CONFIG_DIR; "
+        "using subagentStatusLine",
     )
     for value in (os.path.abspath("elsewhere/claude"), "~/.claude/"):
         got, calls = register(
@@ -144,15 +145,10 @@ def check_config_directory(failures):
         )
         if got != expected or calls:
             failures.append(f"unsupported config dir {value!r}: {got!r} {calls!r}")
-    for value in (os.path.expanduser("~/.claude/"), ""):
-        got, calls = register(
-            [ok("2.1.326"), ok(), ok()], environment={"CLAUDE_CONFIG_DIR": value}
-        )
+    for environment in ({"CLAUDE_CONFIG_DIR": os.path.expanduser("~/.claude/")}, {}):
+        got, calls = register([ok("2.1.326"), ok(), ok()], environment=environment)
         if got != (True, "agent rows: mod agent-statusline-rows") or len(calls) != 3:
-            failures.append(f"config dir {value!r} should proceed: {got!r}")
-    got, _ = register([ok("2.1.326"), ok(), ok()], environment={"OTHER": "x"})
-    if got[0] is not True:
-        failures.append(f"unset config dir should proceed: {got!r}")
+            failures.append(f"config {environment!r} should proceed: {got!r}")
 
 
 def check_default_environment(failures):

@@ -17,6 +17,8 @@ Exercises real temp-file I/O for settings_io (there is no in-memory
 substitute for atomic replace) following scripts/verify_prefs.py's tempfile
 pattern. Run from anywhere.
 """
+# Over the ~500-line soft guideline on purpose: it keeps the related
+# filesystem and installer contracts together in one runnable check.
 
 import contextlib
 import io
@@ -27,13 +29,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 import installer as install
 from scripts._install_stubs import fake_home as _fake_home
-from scripts._install_stubs import registration as _registration
 from scripts._server_wait_helpers import server_json_appeared
 from statusline_lib.claude_family_install import (
     desired_statusline_entries,
@@ -119,6 +123,96 @@ def _check_atomic_write_creates_parent_and_round_trips(failures):
         with open(path, encoding=_TEXT_ENCODING) as f:
             if json.load(f) != {"a": 1}:
                 failures.append("written settings did not round-trip")
+
+
+def _check_atomic_write_preserves_sibling_and_cleans_up(failures):
+    with _tmp_dir() as d:
+        path = os.path.join(d, "settings.json")
+        sibling = path + ".tmp"
+        with open(sibling, "wb") as f:
+            f.write(_SIBLING_DRAFT)
+        with patch("os.replace", side_effect=OSError("boom")):
+            try:
+                atomic_write_settings(path, {"a": 1})
+                failures.append("a failed replace should propagate")
+            except OSError as error:
+                if "boom" not in str(error):
+                    failures.append(f"unexpected error: {error}")
+        with open(sibling, "rb") as f:
+            if f.read() != _SIBLING_DRAFT:
+                failures.append("failed write altered the sibling file")
+        if sorted(os.listdir(d)) != ["settings.json.tmp"]:
+            failures.append(f"failed write left stray files: {os.listdir(d)}")
+        atomic_write_settings(path, {"a": 1})
+        with open(sibling, "rb") as f:
+            if f.read() != _SIBLING_DRAFT:
+                failures.append("successful write altered the sibling file")
+
+
+def _check_atomic_write_bare_filename(failures):
+    previous = os.getcwd()
+    try:
+        with _tmp_dir() as d:
+            os.chdir(d)
+            with open("bare.json.tmp", "wb") as f:
+                f.write(_SIBLING_DRAFT)
+            real_replace = os.replace
+            staged = []
+
+            def recording_replace(source, destination):
+                staged.append((source, destination))
+                return real_replace(source, destination)
+
+            with patch("os.replace", recording_replace):
+                atomic_write_settings("bare.json", {"a": 1})
+            if len(staged) != 1 or not os.path.samefile(
+                os.path.dirname(os.path.abspath(staged[0][0])), d
+            ):
+                failures.append(f"bare write staged outside its directory: {staged}")
+            with open("bare.json", encoding=_TEXT_ENCODING) as f:
+                if json.load(f) != {"a": 1}:
+                    failures.append("bare filename write did not round-trip")
+            with open("bare.json.tmp", "rb") as f:
+                if f.read() != _SIBLING_DRAFT:
+                    failures.append("bare filename write altered the sibling")
+            if sorted(os.listdir(".")) != ["bare.json", "bare.json.tmp"]:
+                failures.append(f"stray files after bare write: {os.listdir('.')}")
+            os.chdir(previous)
+    finally:
+        os.chdir(previous)
+
+
+def _check_atomic_write_file_mode_matches_plain_replace(failures):
+    """The writer adds no permission handling: a replaced or created file gets
+    what a plain open-and-replace gives it, 0o666 under the process umask."""
+    if os.name == "nt":
+        return
+    previous_umask = os.umask(0o027)
+    try:
+        with _tmp_dir() as d:
+            for name, existing_mode in (
+                ("created.json", None),
+                ("existing.json", 0o600),
+            ):
+                path = os.path.join(d, name)
+                reference = os.path.join(d, f"reference-{name}")
+                if existing_mode is not None:
+                    for target in (path, reference):
+                        with open(target, "w", encoding=_TEXT_ENCODING) as handle:
+                            handle.write("{}")
+                        os.chmod(target, existing_mode)
+                atomic_write_settings(path, {"a": 1})
+                with open(f"{reference}.stage", "w", encoding=_TEXT_ENCODING) as handle:
+                    handle.write("{}")
+                os.replace(f"{reference}.stage", reference)
+                mode = os.stat(path).st_mode & 0o7777
+                expected = os.stat(reference).st_mode & 0o7777
+                if mode != expected or mode != 0o640:
+                    failures.append(
+                        f"{name} got mode {mode:o}, plain replace gives {expected:o}"
+                    )
+    finally:
+        os.umask(previous_umask)
 
 
 # ---- statusline_lib.claude_family_install ----------------------------------
@@ -219,29 +313,113 @@ def _check_already_current_requires_every_piece(failures):
 # ---- install.py end-to-end smoke -------------------------------------------
 
 
-def _check_install_claude_smoke(failures):
-    # Assertions must stay inside the fake-home scope -- TemporaryDirectory
-    # deletes the tree on exit, so checking os.path.exists afterward would
-    # always report False regardless of what install.py actually wrote.
-    unavailable = (False, "agent rows: subagentStatusLine (claude not found on PATH)")
-    with _fake_home() as home, _registration(unavailable):
-        with contextlib.redirect_stdout(io.StringIO()):
-            code = install._install_claude(REPO, dry_run=False)
-        if code != 0:
-            failures.append(f"install.py claude smoke should return 0, got {code!r}")
-        settings_path = os.path.join(home, ".claude", "settings.json")
-        if not os.path.exists(settings_path):
-            failures.append(
-                "install.py claude smoke should write ~/.claude/settings.json"
+_SIBLING_DRAFT = b"unrelated draft owned by someone else\n"
+
+
+def _check_claude_settings_destination(variable, active, inactive, failures):
+    sentinel = b'{"profile": "inactive"}\n'
+    inactive.parent.mkdir(parents=True, exist_ok=True)
+    inactive.write_bytes(sentinel)
+    draft = active.parent / "settings.json.tmp"
+    draft.parent.mkdir(parents=True, exist_ok=True)
+    draft.write_bytes(_SIBLING_DRAFT)
+    override = {} if variable is None else {"CLAUDE_CONFIG_DIR": variable}
+    run = Mock(side_effect=AssertionError("unexpected Claude invocation"))
+    which = Mock(return_value=None if variable is None else "claude")
+    registrar = partial(install.register_agent_row_mod, which=which, run=run)
+    output = io.StringIO()
+    with (
+        patch.dict(os.environ, override),
+        patch.object(install, "register_agent_row_mod", registrar),
+        contextlib.redirect_stdout(output),
+    ):
+        code = install._install_claude(REPO, dry_run=False)
+    if variable is not None:
+        which.assert_not_called()
+        expected = (
+            "agent rows: mod registration skipped for CLAUDE_CONFIG_DIR; "
+            "using subagentStatusLine"
+        )
+        if expected not in output.getvalue().splitlines():
+            failures.append(f"missing alternate config message for {variable!r}")
+    if not draft.is_file() or draft.read_bytes() != _SIBLING_DRAFT:
+        failures.append(f"CLAUDE_CONFIG_DIR {variable!r} lost sibling {draft}")
+    if inactive.read_bytes() != sentinel:
+        failures.append(f"CLAUDE_CONFIG_DIR {variable!r} changed {inactive}")
+    settings = load_settings(active)
+    if code or not (settings.get("statusLine") and settings.get("subagentStatusLine")):
+        failures.append(f"missing status lines at {active} (exit {code})")
+    hooks = settings.get("hooks", {})
+    if not (hooks.get("UserPromptSubmit") and hooks.get("SessionStart")):
+        failures.append(f"missing installer hooks at {active}")
+
+
+def _check_install_claude_follows_config_dir_variable(failures):
+    for value in (None, "", "~/.claude/", "absolute"):
+        with _fake_home() as home, _tmp_dir() as scratch:
+            default = Path(home, ".claude", "settings.json")
+            override = str(Path(scratch, "custom")) if value == "absolute" else value
+            active = (
+                default
+                if override is None
+                else Path(scratch, override, "settings.json")
             )
-            return
-        with open(settings_path, encoding=_TEXT_ENCODING) as f:
-            settings = json.load(f)
-        if "statusLine" not in settings or "subagentStatusLine" not in settings:
-            failures.append(f"claude settings missing statusline keys: {settings!r}")
-        hooks = settings.get("hooks") or {}
-        if not hooks.get("UserPromptSubmit"):
-            failures.append(f"claude settings missing the nudge hook: {settings!r}")
+            inactive = Path(scratch, "settings.json") if override is None else default
+            previous = os.getcwd()
+            try:
+                os.chdir(scratch)
+                _check_claude_settings_destination(override, active, inactive, failures)
+            finally:
+                os.chdir(previous)
+
+
+_PROFILE_SENTINELS = {
+    "enabledPlugins": {"sentinel@market": True},
+    "extraKnownMarketplaces": {"market": {"source": "sentinel"}},
+}
+
+
+def _check_dot_dot_override_hits_active_file(prefix, failures, make_prefix=None):
+    """`<prefix>/../custom` must merge into cwd/custom, not an empty file."""
+    with _fake_home(), _tmp_dir() as scratch:
+        active = Path(scratch, "custom", "settings.json")
+        active.parent.mkdir()
+        active.write_text(json.dumps(_PROFILE_SENTINELS), encoding="utf-8")
+        if make_prefix is not None:
+            make_prefix(Path(scratch, prefix), Path(scratch, "deep", "elsewhere"))
+        previous = os.getcwd()
+        try:
+            os.chdir(scratch)
+            with (
+                patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": f"{prefix}/../custom"}),
+                patch.object(install, "register_agent_row_mod") as registrar,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                registrar.return_value = (False, "skipped")
+                code = install._install_claude(REPO, dry_run=False)
+        finally:
+            os.chdir(previous)
+        settings = load_settings(active)
+        for key, value in _PROFILE_SENTINELS.items():
+            if settings.get(key) != value:
+                failures.append(f"{prefix}/../custom dropped {key}")
+        if code or not settings.get("statusLine"):
+            failures.append(f"{prefix}/../custom did not install (exit {code})")
+        if make_prefix is None and Path(scratch, prefix).exists():
+            failures.append(f"{prefix}/../custom created {prefix}")
+
+
+def _check_install_claude_normalizes_dot_dot_override(failures):
+    _check_dot_dot_override_hits_active_file("missing", failures)
+    if os.name == "posix":
+        _check_dot_dot_override_hits_active_file(
+            "link",
+            failures,
+            make_prefix=lambda link, target: (
+                target.mkdir(parents=True),
+                link.symlink_to(target),
+            ),
+        )
 
 
 def _check_install_antigravity_smoke(failures):
@@ -343,6 +521,9 @@ def _check_interpreter_probe_cache_used_on_second_call(failures):
 def check(failures):
     _check_load_missing_returns_empty(failures)
     _check_load_empty_file_returns_empty(failures)
+    _check_atomic_write_preserves_sibling_and_cleans_up(failures)
+    _check_atomic_write_bare_filename(failures)
+    _check_atomic_write_file_mode_matches_plain_replace(failures)
     _check_load_valid_object(failures)
     _check_load_non_object_raises_value_error(failures)
     _check_load_malformed_json_raises_decode_error(failures)
@@ -351,7 +532,8 @@ def check(failures):
     _check_desired_statusline_entries_shape(failures)
     _check_already_current_and_merge_round_trip(failures)
     _check_already_current_requires_every_piece(failures)
-    _check_install_claude_smoke(failures)
+    _check_install_claude_follows_config_dir_variable(failures)
+    _check_install_claude_normalizes_dot_dot_override(failures)
     _check_install_antigravity_smoke(failures)
     _check_installed_wrapper_resolves_shim(failures)
     _check_interpreter_probe_broken_py_fallback(failures)

@@ -40,11 +40,15 @@ def _succeeds(run, command: list[str]):
     return result.stdout
 
 
-def _config_directory_differs(environment) -> bool:
-    """True when CLAUDE_CONFIG_DIR points away from the ~/.claude the installer writes."""
-    configured = environment.get("CLAUDE_CONFIG_DIR", "")
-    default = os.path.normcase(os.path.expanduser("~/.claude"))
-    return bool(configured) and os.path.normcase(os.path.abspath(configured)) != default
+def claude_config_directory(environment) -> str:
+    """The absolute, lexically normalized config directory Claude Code reads.
+
+    An unset override selects the default profile; an empty one selects cwd.
+    Dot-dot segments collapse textually (as the CLI does); symlinks are not
+    resolved and a literal tilde is not expanded.
+    """
+    configured = environment.get("CLAUDE_CONFIG_DIR", os.path.expanduser("~/.claude"))
+    return os.path.normpath(os.path.abspath(configured or "."))
 
 
 def register_agent_row_mod(
@@ -56,10 +60,16 @@ def register_agent_row_mod(
     environment=None,
 ) -> tuple[bool, str]:
     """Register the mod; return (rows drawn by the mod, installer line)."""
-    if _config_directory_differs(os.environ if environment is None else environment):
+    directory = claude_config_directory(
+        os.environ if environment is None else environment
+    )
+    if os.path.normcase(os.path.abspath(directory)) != os.path.normcase(
+        os.path.expanduser("~/.claude")
+    ):
         return (
             False,
-            "agent rows: active CLAUDE_CONFIG_DIR unchanged; default settings only",
+            "agent rows: mod registration skipped for CLAUDE_CONFIG_DIR; "
+            "using subagentStatusLine",
         )
     claude = which("claude")
     if claude is None:

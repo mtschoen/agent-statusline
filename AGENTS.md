@@ -263,7 +263,9 @@ On Claude Code 2.1.326 and later the installer registers `claude-mod/` (the
 `agent-statusline-rows` mod, `statusline_lib/claude_mod_install.py`) and drops
 `subagentStatusLine`; the mod draws rows for subagents AND teammates from the
 engine's own data. The gap below applies only to the `subagentStatusLine`
-path, still used on older builds or when registration fails.
+path, still used on older builds, when registration fails, and for any
+alternate Claude config directory (`CLAUDE_CONFIG_DIR` other than `~/.claude`),
+which skips mod registration and takes the legacy renderer even on new builds.
 
 **Two renderers, one format.** The Python formatters and
 `claude-mod/hooks/format.ts` must agree. After any formatting change in the

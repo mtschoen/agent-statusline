@@ -33,6 +33,7 @@ def check_dispatch_table_covers_every_refresher(failures):
         "fable-quota",
         "transcript-walk",
         "beacon-anchors",
+        "utilization-log",
     }
     if set(server_jobs.REFRESHER_MODULES) != expected:
         failures.append(

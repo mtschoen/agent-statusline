@@ -17,7 +17,7 @@ with nothing to serve asks has_refresh_sink whether a pool exists at all.
 
 Imports: standard library only, plus a lazy per-call import of the refresher
 module inside `run_refresh` (pace, burnrate, gitref, beacon_cache, beacon,
-sessions, qwen_quota, fable_quota and transcript_summaries all import THIS
+sessions, qwen_quota, fable_quota, utilization_log and transcript_summaries all import THIS
 module, so a top-level import here would be circular).
 """
 
@@ -41,6 +41,7 @@ REFRESHER_MODULES = {
     "fable-quota": ("fable_quota", "refresh_fable_quota_cache"),
     "transcript-walk": ("transcript_summaries", "refresh_transcript_walk"),
     "beacon-anchors": ("transcript_summaries", "refresh_beacon_anchors"),
+    "utilization-log": ("utilization_log", "refresh_utilization_log"),
 }
 
 _REFRESH_SINK = None

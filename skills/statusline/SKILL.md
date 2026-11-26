@@ -34,6 +34,7 @@ Commands: `list` · `get <key>` · `set <key> <value>` · `reset <key>` · `path
 | `daily-budget` | `<$/day>`\|`off` | API-key daily budget (drives the needle) |
 | `verbose-pace` | `on`\|`off` | numeric pace deltas instead of the glyph |
 | `beacon` | `on`\|`off` | render the progress-beacon ETA column (rendering only; the agent still emits beacons) |
+| `utilization-log` | `on`\|`off` | hourly raw quota-utilization samples appended to `.statusline-utilization-samples.jsonl` (default on) |
 
 ## Mapping requests to commands
 

@@ -147,6 +147,36 @@ identity); fields are omitted when their data isn't available:
   reconstructed historical windows, and trailing-24h was by far the most stable
   (EWMA/slope variants flap or explode on bursty usage). The shipped default
   lives in `statusline_lib/project.py` (`DEFAULT_PARAMS`).
+- **Quota sample log** - side effect, no display. A render hands its
+  `rate_limits` snapshot to the logger, which samples each due window whose
+  `used_percentage` is numeric (`five_hour`, `seven_day`, and any other window
+  present) and records a missing `resets_at` as `null`. Samples go to
+  `<app dir>/.statusline-utilization-samples.jsonl` (`~/.claude` by default),
+  so pace estimators can later be scored against the real quota. In the
+  resident server the file I/O runs on the worker pool, not on the receive
+  loop (the one exception is reporting an unexpected capture failure to the
+  error log): the newest snapshot waits in one pending slot (a newer one replaces an
+  unprocessed older one) and keeps its render timestamp; a sample still pending
+  when the server exits may be dropped. A render without the server logs
+  inline. One JSON line per sample: `sampled_at_unix`, `sampled_at` (UTC ISO 8601), `host`, `window`,
+  `used_percentage` (a finite number, as received) and `resets_at`. A finite
+  number or string `resets_at` is kept as received; a missing, non-finite
+  or other wrong-typed one (bool, list, object) is recorded as `null`. A window
+  is due once per clock hour and whenever its normalized `resets_at` changes
+  (so a change between two `null`-recorded values does not force a repeat
+  sample). A throttle state file that is not strict JSON, or an entry in it
+  that is malformed, is discarded and the next append rewrites clean state.
+  Throttling is best
+  effort: overlapping renders can read the same `.statusline-utilization-state.json`
+  and append duplicate samples. At 24 samples per window per day, allow about
+  4-5 KB per window before resets or duplicates; the file is never rotated.
+  Each batch starts on a new line so a partial write cannot swallow the next
+  batch's first sample. Readers must skip blank and malformed lines. A short
+  write leaves the affected windows due for the next render. Failures
+  never affect the render and are reported to `.statusline-error.log` when
+  that sink is writable. Turn it off with
+  `python statusline_ctl.py set utilization-log off`
+  (`STATUSLINE_UTILIZATION_LOG=0`).
 - **Fable quota** - labeled `fable:`, the Anthropic Fable weekly quota pool
   utilization and pace projection (`fable: P% ±Hh`) exposed by the fleet quota
   dashboard. Claude Code's stdin payload already carries the `default` pool's
@@ -799,7 +829,8 @@ Friendly keys map to the env vars: `cost` (`STATUSLINE_HIDE_COST`, inverted),
 `compact` (`STATUSLINE_COMPACT`), `target-rate` (`STATUSLINE_TARGET_RATE`;
 `<$/min>`, `auto`, or `off`), `daily-budget` (`STATUSLINE_DAILY_BUDGET`),
 `verbose-pace` (`STATUSLINE_VERBOSE_PACE`), `beacon` (`STATUSLINE_BEACON`,
-gates the beacon-ETA render), `fable-quota` (`STATUSLINE_FABLE_QUOTA`), and
+gates the beacon-ETA render), `utilization-log` (`STATUSLINE_UTILIZATION_LOG`,
+the quota sample log in the Quota section), `fable-quota` (`STATUSLINE_FABLE_QUOTA`), and
 `fable-quota-host` (`STATUSLINE_FABLE_QUOTA_HOST`, `<host[:port]>` or `off`). In Claude Code, the `/statusline` skill wraps this
 CLI so natural-language requests ("hide the cost", "pin the target to $0.50") map
 to the right command.

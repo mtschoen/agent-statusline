@@ -16,6 +16,7 @@ Run from anywhere; imports from agent-statusline by path.
 import json
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -27,13 +28,16 @@ from verify_server_requests import (
     _subagent_payload,
 )
 
-from statusline_lib import render_claude, server_render
+from statusline_lib import render_claude, server_render, utilization_log
 from statusline_lib.base import SPINNER_FRAMES
 from statusline_lib.render_subagent import _MAIN_INPUT_LOG
 from statusline_lib.rendertimer import read_previous
+from statusline_lib.server_jobs import WorkerPool
 from statusline_lib.server_render import _SUBAGENT_INPUT_LOG
 
 _ENCODING = "utf-8"
+# Only a guard against a hang when the event never fires; no check asserts on it.
+_HANG_GUARD_SECONDS = 2.0
 
 
 def check_a_claude_request_writes_the_input_log(failures):
@@ -119,11 +123,88 @@ def check_a_failing_input_log_write_does_not_change_the_reply(failures):
             os.environ["STATUSLINE_RENDER_TIMING"] = previous_timing_env
 
 
+def check_a_render_replies_without_waiting_for_quota_capture(failures):
+    """The quota sample append is blocked on an event, so the render can only
+    reply if capture runs off the receive path. Synchronization is by event,
+    never by elapsed time: the guard only bounds a hang."""
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocked_append(log_path, line):
+        del log_path, line
+        entered.set()
+        release.wait(_HANG_GUARD_SECONDS)
+        finished.set()
+
+    pool = WorkerPool(size=1, error_logger=lambda error: failures.append(repr(error)))
+    server = _server(pool=pool)
+    payload = _claude_payload()
+    payload["rate_limits"] = {"five_hour": {"used_percentage": 10, "resets_at": 1}}
+    original_append = utilization_log._append_line
+    utilization_log._append_line = blocked_append
+    pool.start()
+    try:
+        reply = server.handle_request({"kind": "claude", "payload": payload})
+        replied_before_capture_finished = not finished.is_set()
+        if not replied_before_capture_finished:
+            failures.append("a render must reply before quota capture completes")
+        if not reply:
+            failures.append("the render must still produce a reply")
+        if not entered.wait(_HANG_GUARD_SECONDS):
+            failures.append("the due quota sample must reach the worker pool")
+    finally:
+        release.set()
+        pool.stop()
+        server.stop_refresh_sink()
+        utilization_log._append_line = original_append
+    if not finished.is_set():
+        failures.append("the worker must complete the capture once released")
+
+
+def check_a_huge_integer_reading_does_not_cost_the_reply_or_its_siblings(failures):
+    """A decoded integer too large for a float must not raise on the receive
+    loop, and the ordinary sibling windows must still be logged."""
+    pool = WorkerPool(size=1, error_logger=lambda error: failures.append(repr(error)))
+    server = _server(pool=pool)
+    payload = _claude_payload()
+    payload["rate_limits"] = {
+        "extra": {"used_percentage": 10**400, "resets_at": 2},
+        "five_hour": {"used_percentage": 10, "resets_at": 1},
+        "seven_day": {"used_percentage": 20, "resets_at": 3},
+    }
+    log_path = os.path.join(utilization_log.app_dir(), utilization_log.LOG_FILE_NAME)
+    if os.path.exists(log_path):
+        os.remove(log_path)
+    state_path = os.path.join(
+        utilization_log.app_dir(), utilization_log.STATE_FILE_NAME
+    )
+    if os.path.exists(state_path):
+        os.remove(state_path)
+    pool.start()
+    try:
+        reply = server.handle_request({"kind": "claude", "payload": payload})
+    finally:
+        pool.stop()
+        server.stop_refresh_sink()
+    if not reply:
+        failures.append("a huge integer reading must not cost the render its reply")
+    rows = []
+    if os.path.exists(log_path):
+        with open(log_path, encoding=_ENCODING) as f:
+            rows = [json.loads(line) for line in f if line.strip()]
+    saved = {row["window"]: row["used_percentage"] for row in rows}
+    if saved != {"five_hour": 10, "extra": 10**400, "seven_day": 20}:
+        failures.append(f"the sibling rows must be saved exactly: {saved}")
+
+
 def check(failures):
     check_a_claude_request_writes_the_input_log(failures)
     check_a_subagent_request_writes_the_subagent_input_log(failures)
     check_a_timed_render_records_its_duration(failures)
     check_a_failing_input_log_write_does_not_change_the_reply(failures)
+    check_a_render_replies_without_waiting_for_quota_capture(failures)
+    check_a_huge_integer_reading_does_not_cost_the_reply_or_its_siblings(failures)
 
 
 def main():

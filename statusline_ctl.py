@@ -166,6 +166,9 @@ SETTINGS = {
     ),
     "verbose-pace": _Setting("STATUSLINE_VERBOSE_PACE", _onoff("1", "0"), "on|off"),
     "beacon": _Setting("STATUSLINE_BEACON", _onoff("1", "0"), "on|off"),
+    "utilization-log": _Setting(
+        "STATUSLINE_UTILIZATION_LOG", _onoff("1", "0"), "on|off"
+    ),
     "fable-quota": _Setting("STATUSLINE_FABLE_QUOTA", _onoff("1", "0"), "on|off"),
     "fable-quota-host": _Setting(
         "STATUSLINE_FABLE_QUOTA_HOST", _norm_host, "<host[:port]>|off"

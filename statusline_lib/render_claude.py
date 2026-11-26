@@ -41,6 +41,7 @@ from statusline_lib.beacon import _find_session_jsonl
 from statusline_lib.gitref import _git_ref_raw_cached
 from statusline_lib.render_line2 import Line2Inputs, hide_cost, render_line2
 from statusline_lib.rendertimer import format_render_suffix
+from statusline_lib.utilization_log import capture_utilization_samples
 
 _GIT_HASH_COLOR = "\x1b[38;5;137m"  # muted tan - distinct from the blue session badge
 _HOST_COLOR = "\x1b[38;5;96m"  # muted mauve - distinct from the tan hash and blue badge
@@ -274,6 +275,7 @@ def render_claude_statusline(
 
     # Daily budget is flag-independent; compute once outside the compact loop.
     rate_limits = payload.get("rate_limits")
+    capture_utilization_samples(rate_limits, now)
     day_budget_summary = format_day_budget(rate_limits)
 
     # Antigravity CLI carries terminal width in the payload (no $COLUMNS env

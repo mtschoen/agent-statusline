@@ -87,7 +87,7 @@ def current_rate(hourly_burn, params=None):
 
 
 def is_on_target(
-    cumulative_delta, current_rate_delta, elapsed, params=None, margin_seconds=14400.0
+    cumulative_delta, current_rate_delta, elapsed, params=None, *, margin_seconds
 ):
     """True when BOTH pace signals sit within `margin_seconds` of a perfect
     reset-time landing AND the warmup prior has fully phased out

@@ -19,6 +19,14 @@ once per machine after cloning:
 Verify with `git config core.hooksPath` (should print `hooks`). The hook resolves
 `ruff` from PATH, falling back to `python -m ruff` / `python3 -m ruff`.
 
+## Windows CI switch
+
+The `Unit tests (Windows)` job in `.gitea/workflows/ci.yml` runs only while the
+repository Actions variable `WINDOWS_CI` is not `off`. The comparison ignores
+case, so `OFF` also disables it. While it is off the job reports `skipped`,
+which passes. To run Windows CI again, delete the variable or set it to `on`;
+the change applies from the next run.
+
 ## Python floor: 3.9, with an old-syntax guard
 
 The supported floor is `python_floor.MIN_PYTHON` (3.9, stock macOS

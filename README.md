@@ -27,7 +27,7 @@ The same full-width render as text:
 
 ```
 ⠹ [my-laptop] ~/projects/example-app (feature/example:3f2c9a1) [a1da9354] 12 turns Investigating the flaky test
-opus4.8[1m] | 183.7K / 1.00M (18.0%) | 12.1K ($0.06) / 15.41M ($1.54) / 207.4K ($1.29) / 48.2K ($1.21) / 99% hit | ⚠ TTL:1 (~$0.31) | 5h: 6% +0.4h wk: 21% +9.7h | $1.02/min →$1.35 ↓ | ($10.66 + $4.82~) = $15.48 | +543/-113
+opus4.8[1m] | 183.7K / 1.00M (18.0%) | 12.1K ($0.06) / 15.41M ($1.54) / 207.4K ($1.29) / 48.2K ($1.21) / 99% hit | ⚠ TTL:1 (~$0.31) | 5h: 6% +0.4h wk: 21% +9.7h | $1.02/min →$1.35 ↓ | $15.48 ($4.82~ sub) | +543/-113
 ⏳ 1h02m · 27m api  ·  ⏱ turn 14:32 (8m) · step 14:38 (2m) · ~5m · resolving merge conflict  ·  ~17m calibrated (3.5×)
 # API-key session (no rate_limits), STATUSLINE_DAILY_BUDGET=100:
 opus4.8[1m] | 183.7K / 1.00M (18.0%) | 15.41M / 207.4K / 99% hit | day: 47% | $1.02/min↓ | $10.66 | +543/-113
@@ -222,15 +222,15 @@ identity); fields are omitted when their data isn't available:
   boundary only defines "today" - there is no deadline or projection. This is
   **cross-session today** (every session since midnight), a deliberately different
   scope from the per-session cost figure.
-- **Cost** - session spend. Rendered `($parent + $sub~) = $total` when subagents
-  ran, else just `$parent`. The parent figure is the harness's authoritative
-  `cost.total_cost_usd` (matches `/usage`), but it is PARENT-ONLY - subagents
-  run as isolated sessions invisible to the payload. `+ $sub~` is our own
-  formula's estimate of subagent spend, walked from the agent transcripts; the
-  trailing `~` is the estimate marker, grey when our formula tracks the harness
-  and tinted by drift direction/severity otherwise. `= $total` is their sum,
-  carrying its own higher color bands (see table) so a combined burn that
-  neither figure shows on its own still flags.
+- **Cost** - session spend. Rendered `$total ($sub~ sub)` when subagents ran,
+  else just `$total`. The total is the harness's authoritative
+  `cost.total_cost_usd` (matches `/usage`), which already includes subagent
+  spend. `($sub~ sub)` is our own formula's estimate of the part of that total
+  the subagents account for, walked from the agent transcripts; it is a share
+  of the total, never added to it. The trailing `~` is the estimate marker,
+  grey when our formula's whole-session figure tracks the harness and tinted
+  by drift direction/severity otherwise. With subagents the total carries its
+  own higher color bands (see table).
 - **Lines** - a `+A/-B` session diffstat (green added, red removed) straight
   from the payload's `cost.total_lines_added` / `total_lines_removed`, e.g.
   `+543/-113`. Counts use the same thousands-compaction as the token figures
@@ -318,8 +318,8 @@ quantities, not fractions, so the gating compares tokens directly):
 | context (1M)   | < 250K      | 250–500K    | 500–947K    | ≥ 947K          |
 | cache hit %    | ≥ 90%       | 75–90%      | -           | < 75%           |
 | 5h / wk %      | < 75%       | 75–90%      | -           | ≥ 90%           |
-| cost (each)    | < $25       | $25–$50     | -           | ≥ $50           |
-| cost (= $ sum) | < $35       | $35–$70     | -           | ≥ $70           |
+| cost           | < $25       | $25–$50     | -           | ≥ $50           |
+| cost (w/ subs) | < $35       | $35–$70     | -           | ≥ $70           |
 | pace ±X.Yh     | > 5% margin | 0–5% margin | -           | < 0             |
 
 Continuous numeric fields (quota `5h`/`wk` %, `day:` %, cache-hit %, the pace

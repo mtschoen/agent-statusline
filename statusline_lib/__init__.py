@@ -6,10 +6,9 @@ Used by:
 
 Cost handling differs between the two callers:
   Main script shows the authoritative `cost.total_cost_usd` from the stdin
-  payload for the PARENT session, then adds our own estimate of subagent spend.
-  The payload is parent-only -- subagents run as isolated sessions invisible to
-  it (Claude Code issue #48040) -- so the authoritative figure alone undercounts
-  subagent-heavy sessions. Subagent script derives cost from the agent JSONL
+  payload as the session total. That figure already includes subagent spend,
+  so our own estimate of the subagent part is shown as a share of it, never
+  added to it. Subagent script derives cost from the agent JSONL
   since the per-task fields don't include cost. The walker computes parent and
   subagent costs in one pass so neither path needs a second iteration.
 

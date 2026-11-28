@@ -6,16 +6,15 @@ accurate cost without lying about what's measured vs estimated:
     validated against ~/.claude.json's authoritative per-model costUSD, where
     it closes a 30-45% under-count on search-heavy sessions to exactly 1.000.
   * `walk_transcript` returns `parent_cost` / `subagent_cost` separately so the
-    statusline can pair the authoritative parent figure with our subagent
-    estimate.
-  * `format_cost_with_subagents` renders `($parent + $sub~) = $total`. The parent and
-    subagent figures wear the same per-figure magnitude bands (green/yellow/red);
-    the trailing `= $total` is their sum and wears its OWN, higher bands (green <
-    $35, yellow < $70, red >= $70) so a combined burn neither part shows alone
-    still flags. The "~" is the estimate marker, and ITS color is the drift
-    signal -- grey when our formula tracks the harness, else by direction +
-    severity: over-estimate is cyan -> bright pink past 25% (you pay less);
-    under-estimate is orange -> deep red past 25% (you may pay more). Drift never
+    statusline can say how much of the session total the subagents account for.
+  * `format_cost_with_subagents` renders `$total ($sub~ sub)`. The total is the
+    harness figure, which already includes subagent spend, so the share is
+    never added to it. With subagents the total wears the higher session bands
+    (green < $35, yellow < $70, red >= $70); the share wears the per-figure
+    bands (green < $25, yellow < $50, red >= $50). The "~" is the estimate
+    marker, and ITS color is the drift signal -- grey when our formula tracks
+    the harness, else by direction + severity: over-estimate is cyan -> bright
+    pink past 25%; under-estimate is orange -> deep red past 25%. Drift never
     recolors any magnitude.
 
 Run from anywhere; imports from `agent-statusline` by path.
@@ -113,56 +112,69 @@ def _check_parent_subagent_split(failures):
             failures.append("parent_cost should equal cost when subagents excluded")
 
 
+def _check_total_is_not_summed(failures):
+    """The harness total already includes subagent spend: the share is shown
+    beside it and must never be added on top. Figures are a real session
+    (harness $49.30, of which our formula attributes $36.39 to subagents) that
+    the old `($parent + $sub~) = $total` layout rendered as $85.69."""
+    out = format_cost_with_subagents(49.30, 48.32, 36.39)
+    if "$49.30" not in out:
+        failures.append("the harness total should render as the session cost")
+    if "($36.39" not in out or " sub)" not in out:
+        failures.append("the subagent share should render as `($36.39~ sub)`")
+    if "$85.69" in out or "= $" in out or "+ $" in out:
+        failures.append(f"subagent share must not be added to the total: {out!r}")
+
+
 def _check_magnitude_bands(failures):
-    """Parent, subagent addend, and their sum each wear magnitude bands. The
-    sum's bands (green <$35, yellow <$70) are higher than and independent of the
-    per-figure bands (green <$25, yellow <$50)."""
+    """The total and the subagent share each wear magnitude bands. With
+    subagents the total's bands (green <$35, yellow <$70) are higher than and
+    independent of the per-figure bands (green <$25, yellow <$50)."""
     # No subagent cost -> identical to plain format_cost (unchanged).
     if format_cost_with_subagents(5.0, 5.0, 0.0) != format_cost(5.0):
         failures.append("no-subagent render should equal plain format_cost")
 
-    green = format_cost_with_subagents(5.0, 5.0, 10.0)  # $10 -> green
-    if (GREEN + "+ $10.00") not in green:
-        failures.append("subagent total < $25 should be green")
-    yellow = format_cost_with_subagents(5.0, 5.0, 30.0)  # $30 -> yellow
-    if (YELLOW + "+ $30.00") not in yellow:
-        failures.append("subagent total in [$25,$50) should be yellow")
-    red = format_cost_with_subagents(5.0, 5.0, 60.0)  # $60 -> red
-    if (RED + "+ $60.00") not in red:
-        failures.append("subagent total >= $50 should be red")
+    green = format_cost_with_subagents(80.0, 80.0, 10.0)  # $10 -> green
+    if (GREEN + "($10.00") not in green:
+        failures.append("subagent share < $25 should be green")
+    yellow = format_cost_with_subagents(80.0, 80.0, 30.0)  # $30 -> yellow
+    if (YELLOW + "($30.00") not in yellow:
+        failures.append("subagent share in [$25,$50) should be yellow")
+    red = format_cost_with_subagents(80.0, 80.0, 60.0)  # $60 -> red
+    if (RED + "($60.00") not in red:
+        failures.append("subagent share >= $50 should be red")
 
-    sum_green = format_cost_with_subagents(5.0, 5.0, 10.0)  # total $15 -> green
-    if (GREEN + "= $15.00") not in sum_green:
-        failures.append("summed total < $35 should be green")
-    sum_yellow = format_cost_with_subagents(20.0, 20.0, 20.0)  # total $40 -> yellow
-    if (YELLOW + "= $40.00") not in sum_yellow:
-        failures.append("summed total in [$35,$70) should be yellow")
-    sum_red = format_cost_with_subagents(40.0, 40.0, 40.0)  # total $80 -> red
-    if (RED + "= $80.00") not in sum_red:
-        failures.append("summed total >= $70 should be red")
-    if (GREEN + "= $40.00") in sum_yellow:
-        failures.append("summed total must use its own bands, not the parts' bands")
+    total_green = format_cost_with_subagents(15.0, 15.0, 10.0)
+    if (GREEN + "$15.00") not in total_green:
+        failures.append("session total < $35 should be green")
+    total_yellow = format_cost_with_subagents(40.0, 40.0, 20.0)
+    if (YELLOW + "$40.00") not in total_yellow:
+        failures.append("session total in [$35,$70) should be yellow")
+    total_red = format_cost_with_subagents(80.0, 80.0, 40.0)
+    if (RED + "$80.00") not in total_red:
+        failures.append("session total >= $70 should be red")
 
-    # $60 is the lone total where the band sets disagree: yellow under the sum
-    # bands (35/70), red under the per-figure bands (25/50).
-    sum_disc = format_cost_with_subagents(30.0, 30.0, 30.0)  # total $60
-    if (YELLOW + "= $60.00") not in sum_disc:
-        failures.append("summed $60 should be yellow (sum bands 35/70)")
-    if (RED + "= $60.00") in sum_disc:
+    # $60 is where the band sets disagree: yellow under the session bands
+    # (35/70), red under the per-figure bands (25/50).
+    total_disc = format_cost_with_subagents(60.0, 60.0, 30.0)
+    if (YELLOW + "$60.00") not in total_disc:
+        failures.append("a $60 total with subagents should be yellow (bands 35/70)")
+    if (RED + "$60.00") in total_disc:
         failures.append(
-            "summed $60 must use sum bands (yellow), not per-figure bands (red)"
+            "a $60 total with subagents must use session bands (yellow), "
+            "not per-figure bands (red)"
         )
 
 
 def _check_drift_markers(failures):
     """The '~' marker is grey when our estimate tracks the harness, and tints by
-    drift direction + severity otherwise without recoloring any magnitude. The
-    no-parent case drops the redundant `= $total` segment."""
-    no_parent = format_cost_with_subagents(0.0, 0.0, 10.0)
-    if "+ $10.00" not in no_parent:
-        failures.append("no-parent case should still surface the subagent addend")
-    if "= $" in no_parent:
-        failures.append("no-parent case should drop the redundant sum segment")
+    drift direction + severity otherwise without recoloring any magnitude. With
+    no harness total yet, the subagent share still renders on its own."""
+    no_total = format_cost_with_subagents(0.0, 0.0, 10.0)
+    if "($10.00" not in no_total:
+        failures.append("no-total case should still surface the subagent share")
+    if "$0.00" in no_total:
+        failures.append("no-total case should not render a zero session total")
 
     green = format_cost_with_subagents(5.0, 5.0, 10.0)  # no drift -> grey '~'
     if (_SUBAGENT_COST_COLOR + "~") not in green:
@@ -176,7 +188,7 @@ def _check_drift_markers(failures):
     over_mod = format_cost_with_subagents(5.0, 5.0 * (1 + mod), 10.0)
     if (_COST_DRIFT_OVER_COLOR + "~") not in over_mod:
         failures.append("moderate over-estimate should tint '~' cyan")
-    if (GREEN + "+ $10.00") not in over_mod:
+    if (GREEN + "($10.00") not in over_mod:
         failures.append("drift must not change the subagent magnitude color")
     if "↑" in over_mod or "↓" in over_mod:
         failures.append("drift indicator is the '~' color now, not an arrow")
@@ -207,6 +219,7 @@ def _check_drift_markers(failures):
 def check(failures):
     _check_web_search_charge(failures)
     _check_parent_subagent_split(failures)
+    _check_total_is_not_summed(failures)
     _check_magnitude_bands(failures)
     _check_drift_markers(failures)
 
@@ -219,7 +232,8 @@ def main():
             print(f"FAIL: {failure}")
         sys.exit(1)
     print(
-        "OK: cost field bands both figures, charges web search, tints '~' by drift direction + severity"
+        "OK: cost field shows the subagent share inside the total, bands both "
+        "figures, charges web search, tints '~' by drift direction + severity"
     )
 
 

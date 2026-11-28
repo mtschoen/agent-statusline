@@ -95,22 +95,20 @@ def format_ttl(evictions, wasted, show_wasted=True):
 
 
 def _cost_threshold_color(cost):
-    """Magnitude band shared by the parent figure and the subagent addend:
+    """Magnitude band shared by a subagent-free total and the subagent share:
     green < $25, yellow < $50, red >= $50."""
     return RED if cost >= 50 else YELLOW if cost >= 25 else GREEN
 
 
-_SUM_COST_THRESHOLD_YELLOW = 35  # combined parent+subagent total >= this -> yellow
-_SUM_COST_THRESHOLD_RED = 70  # combined parent+subagent total >= this -> red
+_SUM_COST_THRESHOLD_YELLOW = 35  # session total with subagents >= this -> yellow
+_SUM_COST_THRESHOLD_RED = 70  # session total with subagents >= this -> red
 
 
 def _sum_threshold_color(cost):
-    """Magnitude band for the combined parent+subagent total (the `= $total`
-    segment). Breakpoints sit higher than the per-figure bands
-    (_cost_threshold_color, 25/50): a total runs bigger than its parts, so
-    reusing 25/50 would peg the sum red on routine sessions. 35/70 splits the
-    difference -- it flags a combined burn that two individually-modest figures
-    can hide, without crying wolf."""
+    """Magnitude band for a session total that includes subagent spend.
+    Breakpoints sit higher than the per-figure bands (_cost_threshold_color,
+    25/50): a session that fans out to subagents runs bigger than one that does
+    not, so reusing 25/50 would peg it red on routine sessions."""
     return (
         RED
         if cost >= _SUM_COST_THRESHOLD_RED
@@ -126,22 +124,20 @@ def format_cost(cost):
     return f"{_cost_threshold_color(cost)}${cost:.2f}{RESET}"
 
 
-# The subagent addend carries the same magnitude bands as the parent figure
-# (green/yellow/red via _cost_threshold_color). Its trailing "~" is the estimate
-# marker, and its COLOR is the drift signal -- grey when our formula tracks the
-# harness, else tinted by the DIRECTION and SEVERITY of the divergence:
-#   under-estimate (our_parent < authoritative -- shown cost low, you may pay MORE):
+# The subagent share carries the per-figure magnitude bands (green/yellow/red via
+# _cost_threshold_color). Its trailing "~" is the estimate marker, and its COLOR
+# is the drift signal -- grey when our formula tracks the harness, else tinted by
+# the DIRECTION and SEVERITY of the divergence:
+#   under-estimate (our total < authoritative -- our per-figure numbers run LOW):
 #     * moderate (> 4%):  caution-orange
 #     * way off  (> 25%): deep red -- a structural miss (a rate hike or a new
-#       billed dimension we don't model yet); you may be paying
-#       WAY more than shown.
-#   over-estimate (our_parent > authoritative -- shown cost high, you pay LESS):
-#     * moderate (> 4%):  cyan -- reassuring
+#       billed dimension we don't model yet).
+#   over-estimate (our total > authoritative -- our per-figure numbers run HIGH):
+#     * moderate (> 4%):  cyan
 #     * way off  (> 25%): bright pink -- our estimate is wildly high (e.g. a rate
-#       CUT we haven't caught -- Anthropic dropped Opus 3x at 4.5); you're paying
-#       WAY less than shown.
-# Thresholds are tight because our formula matches the harness's parent
-# total_cost_usd to the penny in practice, so even a few percent is a real signal.
+#       CUT we haven't caught -- Anthropic dropped Opus 3x at 4.5).
+# The harness bills a little that no transcript records (side calls such as
+# title generation), so a small under-estimate is the normal resting state.
 _SUBAGENT_COST_COLOR = "\x1b[38;5;245m"  # grey -- "~" tracks the harness
 _COST_DRIFT_UNDER_COLOR = ORANGE  # under, moderate: you may pay MORE
 _COST_DRIFT_UNDER_MAJOR_COLOR = "\x1b[38;5;124m"  # under, way off: deep red
@@ -151,57 +147,55 @@ _COST_DRIFT_THRESHOLD = 0.04  # flag at all
 _COST_DRIFT_MAJOR_THRESHOLD = 0.25  # "way off"
 
 
-def format_cost_with_subagents(authoritative_parent, our_parent, subagent_cost):
-    """Render `($parent + $sub~) = $total`: authoritative parent + estimated subagent
-    spend, then their sum.
+def format_cost_with_subagents(authoritative_total, our_total, subagent_cost):
+    """Render `$total ($sub~ sub)`: the authoritative session total, then the
+    part of it our formula attributes to subagents.
 
-    The parent and subagent figures carry the same per-figure magnitude bands
-    (green/yellow/red via _cost_threshold_color). The trailing `= $total` is their
-    sum and carries its OWN, higher bands (_sum_threshold_color: green < $35,
-    yellow < $70, red >= $70) -- two individually-modest figures can add up to a
-    combined burn worth flagging that neither part shows alone. The parent is
-    the harness's authoritative `total_cost_usd` (ground truth, but PARENT-ONLY
-    -- subagents are invisible to it). The subagent figure is our formula's
-    estimate, marked with a trailing "~".
+    The total is the harness's `total_cost_usd`, which ALREADY INCLUDES subagent
+    spend (measured 2026-11-28: across 45 sessions it tracked our parent +
+    subagent estimate, never the parent alone), so the subagent figure is a
+    share of the total and is never added to it. The share is our formula's
+    estimate walked from the agent transcripts, marked with a trailing "~".
 
-    The "~" closes the loop on drift. Drift is a PARENT-side measurement:
-    `our_parent` is our formula over the same parent turns as the authoritative
-    figure, so a gap means our cost formula has diverged from the harness. We
-    tint the estimate marker by the DIRECTION and SEVERITY of that gap: grey when
-    it tracks the harness; over-estimate (shown high, you pay less) is cyan,
-    escalating to bright pink past 25%; under-estimate (shown low, you may pay
-    more) is caution-orange, escalating to deep red past 25%. The same formula
-    produces the subagent figure, so the direction carries over; it is NOT a
-    per-subagent measurement (no ground truth exists for subagents).
+    With subagents the total carries the higher session bands
+    (_sum_threshold_color: green < $35, yellow < $70, red >= $70) and the share
+    the per-figure bands (_cost_threshold_color).
+
+    The "~" closes the loop on drift. `our_total` is our formula over the same
+    turns the authoritative figure covers (parent + subagents), so a gap means
+    our cost formula has diverged from the harness. We tint the estimate marker
+    by the DIRECTION and SEVERITY of that gap: grey when it tracks the harness;
+    over-estimate is cyan, escalating to bright pink past 25%; under-estimate is
+    caution-orange, escalating to deep red past 25%.
 
     With no subagent cost the result is just the authoritative figure -- byte
     identical to the pre-subagent behavior.
     """
-    parent_part = format_cost(authoritative_parent)
     if not subagent_cost or subagent_cost <= 0:
-        return parent_part
+        return format_cost(authoritative_total)
     drift = 0.0
-    if authoritative_parent and authoritative_parent > 0:
-        drift = (our_parent - authoritative_parent) / authoritative_parent
+    if authoritative_total and authoritative_total > 0:
+        drift = (our_total - authoritative_total) / authoritative_total
     magnitude = abs(drift)
     major = magnitude > _COST_DRIFT_MAJOR_THRESHOLD
     if magnitude <= _COST_DRIFT_THRESHOLD:
         tilde_color = _SUBAGENT_COST_COLOR  # tracks the harness
-    elif drift > 0:  # over-estimate -> you pay LESS
+    elif drift > 0:  # over-estimate
         tilde_color = _COST_DRIFT_OVER_MAJOR_COLOR if major else _COST_DRIFT_OVER_COLOR
-    else:  # under-estimate -> you may pay MORE
+    else:  # under-estimate
         tilde_color = (
             _COST_DRIFT_UNDER_MAJOR_COLOR if major else _COST_DRIFT_UNDER_COLOR
         )
-    addend = (
-        f"{_cost_threshold_color(subagent_cost)}+ ${subagent_cost:.2f}{RESET}"
-        f"{tilde_color}~{RESET}"
+    share_color = _cost_threshold_color(subagent_cost)
+    share = (
+        f"{share_color}(${subagent_cost:.2f}{RESET}"
+        f"{tilde_color}~{RESET}{share_color} sub){RESET}"
     )
-    body = f"{parent_part} {addend}" if parent_part else addend
-    # The sum is meaningful only when there's a parent figure to add to. With no
-    # authoritative parent (rare -- payload hasn't delivered a cost yet), `= $total`
-    # would just echo the subagent addend, so drop it but still surface the spend.
-    if not parent_part:
-        return body
-    total = authoritative_parent + subagent_cost
-    return f"({body}) {_sum_threshold_color(total)}= ${total:.2f}{RESET}"
+    # The payload has not delivered a cost yet (rare): surface the estimated
+    # subagent spend on its own rather than nothing.
+    if not authoritative_total or authoritative_total <= 0:
+        return share
+    total_part = (
+        f"{_sum_threshold_color(authoritative_total)}${authoritative_total:.2f}{RESET}"
+    )
+    return f"{total_part} {share}"

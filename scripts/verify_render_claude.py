@@ -27,6 +27,7 @@ from _render_fixture_helpers import isolate_home
 _HOME = isolate_home("verify-render-claude-")
 
 import statusline_lib.render_claude as render_claude_mod
+from statusline_lib import _SUBAGENT_COST_COLOR
 from statusline_lib.render_claude import (
     _beacon_line,
     _format_cwd,
@@ -53,6 +54,7 @@ def _walk(read=40000, write=100, input_tokens=10, output=50):
         "output_cost": 0.00375,
         "ttl_evictions": 2,
         "ttl_wasted": 0.5,
+        "cost": 1.5,
         "parent_cost": 1.0,
         "subagent_cost": 0.5,
         "user_prompts": 3,
@@ -114,6 +116,28 @@ def check_render_takes_the_walk_it_is_given(failures):
         )
         if "123" not in rendered:
             failures.append("the render ignored the walk it was handed")
+
+
+def check_drift_compares_the_whole_session_estimate(failures):
+    """The harness total covers parent + subagents, so the drift marker must
+    compare it with walk["cost"], not walk["parent_cost"]: a total that matches
+    the whole-session estimate renders the neutral grey `~`. Parent $5 +
+    subagents $25 against a $30 total reads as a deep-red 83% under-estimate
+    if the parent-only figure is compared instead."""
+    with tempfile.TemporaryDirectory() as state:
+        walk = _walk()
+        walk.update(cost=30.0, parent_cost=5.0, subagent_cost=25.0)
+        payload = _payload(cost={"total_cost_usd": 30.0})
+        rendered = render_claude_statusline(
+            payload, _REPO, walk, now=_NOW, state_directory=state
+        )
+        if "$30.00" not in rendered or "($25.00" not in rendered:
+            failures.append(f"total and subagent share should render: {rendered!r}")
+        if (_SUBAGENT_COST_COLOR + "~") not in rendered:
+            failures.append(
+                "a harness total equal to the whole-session estimate should "
+                f"render the neutral grey '~': {rendered!r}"
+            )
 
 
 def check_context_usage_sums_the_three_usage_fields(failures):
@@ -399,6 +423,7 @@ def main():
     failures = []
     check_render_produces_three_lines(failures)
     check_render_takes_the_walk_it_is_given(failures)
+    check_drift_compares_the_whole_session_estimate(failures)
     check_context_usage_sums_the_three_usage_fields(failures)
     check_context_usage_defaults_window_when_absent(failures)
     check_transcript_path_for_prefers_the_payload_field(failures)

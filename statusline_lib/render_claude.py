@@ -259,13 +259,13 @@ def render_claude_statusline(
     session_id = payload.get("session_id") or payload.get("conversation_id") or ""
     transcript_path = transcript_path_for(payload)
 
-    # Payload total_cost_usd is parent-only (Claude Code issue #48040: subagents
-    # are isolated sessions). Pair it with our subagent estimate; walk["parent_cost"]
-    # lets us flag drift.
+    # Payload total_cost_usd already includes subagent spend, so the subagent
+    # estimate is shown as a share of it, never added; walk["cost"] (parent +
+    # subagents) is the like-for-like figure for flagging drift.
     cost = payload.get("cost") or {}
-    auth_parent = cost.get("total_cost_usd") or 0
+    authoritative_total = cost.get("total_cost_usd") or 0
     cost_summary = format_cost_with_subagents(
-        auth_parent, walk["parent_cost"], walk["subagent_cost"]
+        authoritative_total, walk["cost"], walk["subagent_cost"]
     )
     # Session diffstat (+A/-B) straight from the payload; not money, so it shows
     # even under STATUSLINE_HIDE_COST.

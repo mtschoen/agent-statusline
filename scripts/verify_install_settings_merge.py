@@ -40,6 +40,7 @@ import installer as install
 from scripts._install_stubs import fake_home as _fake_home
 from scripts._server_wait_helpers import server_json_appeared
 from statusline_lib.claude_family_install import (
+    describe_statusline_family,
     desired_statusline_entries,
     merge_statusline_family_settings,
     missing_required_scripts,
@@ -222,6 +223,8 @@ _MAIN_COMMAND = 'py -3 "/repo/statusline.py"'
 _SUBAGENT_COMMAND = 'py -3 "/repo/subagent_statusline.py"'
 _NUDGE_COMMAND = f'py -3 "/repo/wrap_nudge.py" {_NUDGE_SENTINEL}'
 _NUDGE_MARKERS = (_NUDGE_SENTINEL,)
+_NUDGE_SENTINEL_VALUE = "agent-statusline/wrap-nudge"
+_OLD_NUDGE = f'python3 "/old/wrap_nudge.py" || true #managed-by:{_NUDGE_SENTINEL_VALUE}'
 
 
 def _check_missing_required_scripts(failures):
@@ -310,6 +313,100 @@ def _check_already_current_requires_every_piece(failures):
         )
 
 
+def _check_no_nudge_family_helpers(failures):
+    # A nudge_command of None means "Claude Code does not register the nudge":
+    # the sentinel entry is absent for already-current, removed by the merge
+    # (every other UserPromptSubmit entry kept), and not described.
+    desired_statusline, desired_subagent = desired_statusline_entries(
+        _MAIN_COMMAND, _SUBAGENT_COMMAND, 3
+    )
+    unrelated = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
+    settings = {
+        "statusLine": desired_statusline,
+        "subagentStatusLine": desired_subagent,
+        "hooks": {
+            "UserPromptSubmit": [
+                {"hooks": [{"type": "command", "command": _NUDGE_COMMAND}]},
+                unrelated,
+            ]
+        },
+    }
+    if statusline_family_already_current(
+        settings, desired_statusline, desired_subagent, _NUDGE_MARKERS, None
+    ):
+        failures.append("a leftover nudge entry should not be reported current")
+    merge_statusline_family_settings(
+        settings, desired_statusline, desired_subagent, _NUDGE_MARKERS, None
+    )
+    if settings["hooks"]["UserPromptSubmit"] != [unrelated]:
+        failures.append(f"merge should drop only the nudge, got {settings!r}")
+    if not statusline_family_already_current(
+        settings, desired_statusline, desired_subagent, _NUDGE_MARKERS, None
+    ):
+        failures.append("settings without the nudge should be current")
+    lines = describe_statusline_family(_MAIN_COMMAND, None, None, "server cmd")
+    if any("UserPromptSubmit" in line for line in lines) or len(lines) != 3:
+        failures.append(f"description should omit the nudge line, got {lines!r}")
+
+
+def _run_install_claude(dry_run):
+    registrar = Mock(return_value=(False, "registration skipped"))
+    output = io.StringIO()
+    with (
+        patch.object(install, "register_agent_row_mod", registrar),
+        contextlib.redirect_stdout(output),
+    ):
+        code = install._install_claude(REPO, dry_run=dry_run)
+    return code, output.getvalue()
+
+
+def _check_install_claude_removes_existing_nudge(failures):
+    # Settings written by an older install carry the sentinel entry. A Claude
+    # install removes it, keeps every other UserPromptSubmit entry, and a
+    # second run reports already current.
+    with _fake_home() as home:
+        path = Path(home, ".claude", "settings.json")
+        path.parent.mkdir(parents=True)
+        unrelated = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
+        old = {
+            "hooks": {
+                "UserPromptSubmit": [
+                    {"hooks": [{"type": "command", "command": _OLD_NUDGE}]},
+                    unrelated,
+                ]
+            }
+        }
+        path.write_text(json.dumps(old), encoding=_TEXT_ENCODING)
+        code, output = _run_install_claude(dry_run=True)
+        if code != 0 or _NUDGE_SENTINEL_VALUE in output:
+            failures.append(f"claude dry run should print no nudge, got {output!r}")
+        code, output = _run_install_claude(dry_run=False)
+        settings = load_settings(path)
+        if code != 0 or settings["hooks"]["UserPromptSubmit"] != [unrelated]:
+            failures.append(f"claude install should drop only the nudge: {settings!r}")
+        if "UserPromptSubmit" in output:
+            failures.append(f"claude report should omit the nudge line: {output!r}")
+        code, output = _run_install_claude(dry_run=False)
+        if code != 0 or "already current" not in output:
+            failures.append(f"second claude run should be current, got {output!r}")
+
+
+def _check_install_antigravity_keeps_nudge(failures):
+    with _fake_home() as home:
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = install._install_antigravity(REPO, dry_run=False)
+        path = Path(home, ".gemini", "antigravity-cli", "settings.json")
+        settings = load_settings(path)
+        hooks = settings.get("hooks") or {}
+        commands = [
+            hook.get("command", "")
+            for group in hooks.get("UserPromptSubmit", [])
+            for hook in group.get("hooks", [])
+        ]
+        if code != 0 or sum("wrap-nudge" in command for command in commands) != 1:
+            failures.append(f"antigravity must keep one nudge entry, got {commands!r}")
+
+
 # ---- install.py end-to-end smoke -------------------------------------------
 
 
@@ -350,8 +447,10 @@ def _check_claude_settings_destination(variable, active, inactive, failures):
     if code or not (settings.get("statusLine") and settings.get("subagentStatusLine")):
         failures.append(f"missing status lines at {active} (exit {code})")
     hooks = settings.get("hooks", {})
-    if not (hooks.get("UserPromptSubmit") and hooks.get("SessionStart")):
+    if not hooks.get("SessionStart"):
         failures.append(f"missing installer hooks at {active}")
+    if _NUDGE_SENTINEL_VALUE in json.dumps(settings):
+        failures.append(f"Claude Code must not register the nudge at {active}")
 
 
 def _check_install_claude_follows_config_dir_variable(failures):
@@ -532,6 +631,9 @@ def check(failures):
     _check_desired_statusline_entries_shape(failures)
     _check_already_current_and_merge_round_trip(failures)
     _check_already_current_requires_every_piece(failures)
+    _check_no_nudge_family_helpers(failures)
+    _check_install_claude_removes_existing_nudge(failures)
+    _check_install_antigravity_keeps_nudge(failures)
     _check_install_claude_follows_config_dir_variable(failures)
     _check_install_claude_normalizes_dot_dot_override(failures)
     _check_install_antigravity_smoke(failures)

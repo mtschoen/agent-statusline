@@ -1,11 +1,11 @@
 """Shared merge logic for the Claude Code and Antigravity CLI platforms:
-both configure statusLine + subagentStatusLine + the wrap-nudge hook +
-the SessionStart ensure-server hook through the identical settings.json
-shape, differing only in the settings path and the commands themselves
-(which already carry any platform-specific routing, e.g.
---statusline-platform). Qwen (a single ui.statusLine key) and Codex (native
-TOML preset) have different settings shapes and keep their own install.py
-functions.
+both configure statusLine + subagentStatusLine + (for Antigravity) the
+wrap-nudge hook + the SessionStart ensure-server hook through the identical
+settings.json shape, differing only in the settings path, whether the
+wrap-nudge hook is installed or removed, and the commands themselves (which
+already carry any platform-specific routing, e.g. --statusline-platform). Qwen
+(a single ui.statusLine key) and Codex (native TOML preset) have different
+settings shapes and keep their own install.py functions.
 
 The server-hook assembly and its printable description live here rather
 than in install.py so install.py's line count doesn't grow -- see
@@ -19,7 +19,12 @@ the sole place that does file I/O.
 
 import os
 
-from statusline_lib.nudge_install import _merge_nudge_hook, _nudge_hook_current
+from statusline_lib.nudge_install import (
+    _merge_nudge_hook,
+    _nudge_hook_absent,
+    _nudge_hook_current,
+    _remove_nudge_hook,
+)
 from statusline_lib.platform_commands import STATUSLINE_REFRESH_SECONDS
 from statusline_lib.server_install import (
     _merge_server_hook,
@@ -71,22 +76,33 @@ def build_server_hook(repo, platform="claude"):
     return command, _server_hook_markers(target)
 
 
+def _nudge_entry_current(settings, markers, command):
+    """The nudge entry matches `command`; a `command` of None means no nudge
+    entry may be registered."""
+    if command is None:
+        return _nudge_hook_absent(settings, markers)
+    return _nudge_hook_current(settings, markers, command)
+
+
 def describe_statusline_family(
     main_command, subagent_command, nudge_command, server_command
 ):
     """Human-readable lines describing the four managed settings entries,
     shared by install.py's already-current, dry-run, and updated reports.
-    A `subagent_command` of None means the agent rows come from the mod."""
+    A `subagent_command` of None means the agent rows come from the mod; a
+    `nudge_command` of None means the nudge is not registered."""
     if subagent_command is None:
         agent_rows = "  agent rows: mod agent-statusline-rows"
     else:
         agent_rows = f"  subagentStatusLine: {subagent_command}"
-    return (
+    lines = [
         f"  statusLine:         {main_command}  (refresh {STATUSLINE_REFRESH_SECONDS}s)",
         agent_rows,
-        f"  UserPromptSubmit:   {nudge_command}",
-        f"  SessionStart:       {server_command}",
-    )
+    ]
+    if nudge_command is not None:
+        lines.append(f"  UserPromptSubmit:   {nudge_command}")
+    lines.append(f"  SessionStart:       {server_command}")
+    return tuple(lines)
 
 
 def statusline_family_already_current(
@@ -99,13 +115,13 @@ def statusline_family_already_current(
     server_command=None,
 ):
     """True iff `settings` already has the desired statusLine,
-    subagentStatusLine, nudge hook, and (when given) server hook entries.
+    subagentStatusLine, nudge hook (absent when `nudge_command` is None), and (when given) server hook entries.
     `server_markers`/`server_command` default to None for callers that only
     manage the first three entries."""
     current = (
         settings.get("statusLine") == desired_statusline
         and settings.get("subagentStatusLine") == desired_subagent
-        and _nudge_hook_current(settings, nudge_markers, nudge_command)
+        and _nudge_entry_current(settings, nudge_markers, nudge_command)
     )
     if server_markers is not None:
         current = current and _server_hook_current(
@@ -125,12 +141,16 @@ def merge_statusline_family_settings(
 ):
     """Mutate `settings` in place: install statusLine + subagentStatusLine +
     the nudge hook + (when given) the server hook, preserving every other
-    key. A `desired_subagent` of None removes subagentStatusLine."""
+    key. A `desired_subagent` of None removes subagentStatusLine; a
+    `nudge_command` of None removes the nudge hook."""
     settings["statusLine"] = desired_statusline
     if desired_subagent is None:
         settings.pop("subagentStatusLine", None)
     else:
         settings["subagentStatusLine"] = desired_subagent
-    _merge_nudge_hook(settings, nudge_markers, nudge_command)
+    if nudge_command is None:
+        _remove_nudge_hook(settings, nudge_markers)
+    else:
+        _merge_nudge_hook(settings, nudge_markers, nudge_command)
     if server_markers is not None:
         _merge_server_hook(settings, server_markers, server_command)

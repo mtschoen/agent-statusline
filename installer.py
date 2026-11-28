@@ -6,8 +6,9 @@ loader files are replaced only if needed. If all requested targets already match
 what we'd write, it reports "already current" and exits without touching files.
 
 Per-agent rows come from the Claude Code mod or from subagentStatusLine. The
-nudge hook consumes the per-session occupancy file the statusline produces, so
-it installs in the same pass for those CLI settings.
+nudge hook consumes the per-session occupancy file the statusline produces;
+Antigravity installs it in the same pass while Claude Code removes any legacy
+entry (the wrap mod owns the Claude Code nudge).
 
 Platform support:
   --platform claude       (default) Installs settings.json in CLAUDE_CONFIG_DIR (empty: cwd; unset: ~/.claude)
@@ -255,21 +256,25 @@ def _install_claude_family(
     session_label,
     on_installed=None,
     agent_rows_by_mod=False,
+    register_nudge=True,
 ):
-    """Install statusLine + nudge and ensure-server hooks, plus subagentStatusLine
-    unless `agent_rows_by_mod`, for a Claude-settings.json platform (merge logic
+    """Install statusLine + ensure-server hook, plus the nudge hook when
+    `register_nudge` (otherwise remove it), plus subagentStatusLine unless
+    `agent_rows_by_mod`, for a Claude-settings.json platform (merge logic
     lives in statusline_lib.claude_family_install)."""
     main_target, subagent_target, main_command, subagent_command = (
         _commands_for_platform(repo, platform=platform)
     )
     nudge_target, nudge_command = _nudge_command(repo, platform=platform)
     nudge_markers = _nudge_markers(nudge_target)
+    if not register_nudge:
+        nudge_command = None
     server_command, server_markers = build_server_hook(repo, platform=platform)
     hook_args = (nudge_markers, nudge_command, server_markers, server_command)
     missing = missing_required_scripts(
         main_target,
         subagent_target,
-        nudge_target,
+        *([nudge_target] if register_nudge else []),
         *resident_server_script_targets(repo),
     )
     if missing:
@@ -326,7 +331,8 @@ def _install_claude_family(
 
 
 def _install_claude(repo, dry_run):
-    """Install the Claude Code statusline; agent rows via mod when it registers."""
+    """Install the Claude Code statusline; agent rows via mod when it registers.
+    The wrap mod owns the Claude Code nudge, so wrap_nudge.py is not registered."""
     # Register first: `claude plugin install` writes enabledPlugins into settings.json.
     by_mod, line = register_agent_row_mod(repo, dry_run=dry_run)
     print(line)
@@ -340,6 +346,7 @@ def _install_claude(repo, dry_run):
         session_label="Claude Code",
         on_installed=_report_walker,
         agent_rows_by_mod=by_mod,
+        register_nudge=False,
     )
 
 

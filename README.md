@@ -933,12 +933,16 @@ render (via `write_ctx_state`), and the
 prompt. A per-session marker file makes it fire at most once. Both files are
 keyed by session id, so concurrent sessions never cross signals.
 
-`install.sh` / `install.bat` register the hook alongside the two statuslines,
-preserving every other hook already in your `settings.json`. The registered
-command wraps the script so it can never exit 2 (the one code that would BLOCK
-prompt submission): stderr is appended to `~/.claude/wrap_nudge_hook.log` and
-the exit code is forced to 0, so a broken hook degrades to a log line, never a
-wedged prompt. The equivalent manual entry on macOS / Linux is:
+`install.sh --platform antigravity` / `install.bat --platform antigravity`
+register the hook alongside the two statuslines in
+`~/.gemini/antigravity-cli/settings.json`, preserving every other hook already
+in `settings.json`. `--platform claude` does not register `wrap_nudge.py` and
+removes any existing `wrap_nudge.py` entry from Claude Code's `settings.json`
+(the `wrap` mod owns the Claude Code nudge). The registered command wraps the
+script so it can never exit 2 (the one code that would BLOCK prompt
+submission): stderr is appended to `wrap_nudge_hook.log` and the exit code is
+forced to 0, so a broken hook degrades to a log line, never a wedged prompt.
+The equivalent manual entry on macOS / Linux is:
 
 ```json
 {
@@ -950,10 +954,9 @@ wedged prompt. The equivalent manual entry on macOS / Linux is:
 }
 ```
 
-On Windows, Claude Code runs hooks via PowerShell (not cmd), so the command
-uses PowerShell-compatible syntax: `py -3 "...\wrap_nudge.py"
-2>>"$HOME\.claude\wrap_nudge_hook.log"; exit 0`. Prefer the installer there -
-it writes the right form for the platform.
+On Windows, hooks run via PowerShell (not cmd), so the command uses
+PowerShell-compatible syntax: `py -3 "...\wrap_nudge.py"
+2>>"$HOME\.claude\wrap_nudge_hook.log"; exit 0`.
 
 Set `CLAUDE_STATE_DIR` to relocate the state and marker files (the test suite
 uses this to avoid touching real state). The threshold and message text live in

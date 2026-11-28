@@ -1,9 +1,9 @@
 """Install-time wiring for the wrap nudge hook: how the settings.json merge
-recognizes, inserts, updates, and dedupes our UserPromptSubmit entry.
+recognizes, inserts, updates, dedupes, and removes our UserPromptSubmit entry.
 
 Separate from ``nudge.py`` (the runtime state-file contract between the
 statusline and the hook): nothing here runs per prompt -- it runs once, when
-install.py rewrites Claude Code settings.
+install.py rewrites Antigravity or Claude Code settings.
 
 Pure dict-in/dict-out helpers -- no file I/O -- so the verify suite can
 exercise the merge against in-memory settings.
@@ -88,6 +88,23 @@ def _nudge_hook_current(settings, markers, command):
     older install) and it already has exactly `command`."""
     matches = _find_nudge_hooks(settings, markers)
     return len(matches) == 1 and matches[0][1].get("command") == command
+
+
+def _nudge_hook_absent(settings, markers):
+    """True iff no nudge hook of ours is registered."""
+    return not _find_nudge_hooks(settings, markers)
+
+
+def _remove_nudge_hook(settings, markers):
+    """Remove every nudge hook of ours, preserving every other hook entry and
+    dropping matcher groups the removal left empty."""
+    matches = _find_nudge_hooks(settings, markers)
+    for group, hook in matches:
+        group["hooks"].remove(hook)
+    emptied_ids = {id(group) for group, _ in matches if not group.get("hooks")}
+    if emptied_ids:
+        groups = settings["hooks"]["UserPromptSubmit"]
+        groups[:] = [group for group in groups if id(group) not in emptied_ids]
 
 
 def _merge_nudge_hook(settings, markers, command):

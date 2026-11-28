@@ -17,8 +17,10 @@ from statusline_lib.nudge_install import (
     _NUDGE_SENTINEL,
     _merge_nudge_hook,
     _nudge_command,
+    _nudge_hook_absent,
     _nudge_hook_current,
     _nudge_markers,
+    _remove_nudge_hook,
 )
 
 TARGET, COMMAND = _nudge_command("/repo")
@@ -160,6 +162,50 @@ def _check_shared_group_preserved(failures):
         )
 
 
+def _check_remove_drops_every_nudge_entry(failures):
+    # Claude Code no longer registers the nudge: every recognized entry goes
+    # (sentinel, renamed, pre-sentinel), a matcher group the removal empties
+    # is pruned, and a group shared with an unrelated hook survives.
+    settings = _settings_with(COMMAND, "echo kept", PRE_SENTINEL_COMMAND)
+    settings["hooks"]["UserPromptSubmit"].append(
+        {
+            "hooks": [
+                {"type": "command", "command": RENAMED_COMMAND},
+                copy.deepcopy(OTHER_HOOK),
+            ]
+        }
+    )
+    settings["hooks"]["SessionStart"] = [{"hooks": [copy.deepcopy(OTHER_HOOK)]}]
+    if _nudge_hook_absent(settings, MARKERS):
+        failures.append("remove: settings holding nudge entries are not absent")
+    _remove_nudge_hook(settings, MARKERS)
+    groups = settings["hooks"]["UserPromptSubmit"]
+    survivors = [hook["command"] for group in groups for hook in group["hooks"]]
+    if survivors != ["echo kept", "echo unrelated"]:
+        failures.append(
+            f"remove: only unrelated hooks should remain, got {survivors!r}"
+        )
+    if len(groups) != 2:
+        failures.append(f"remove: emptied groups should be pruned, got {groups!r}")
+    if not _nudge_hook_absent(settings, MARKERS):
+        failures.append("remove: should be absent after removal")
+    if settings["hooks"]["SessionStart"] != [{"hooks": [OTHER_HOOK]}]:
+        failures.append("remove: other events must be untouched")
+
+
+def _check_remove_noop_when_absent(failures):
+    settings = {"keep": 1}
+    _remove_nudge_hook(settings, MARKERS)
+    if settings != {"keep": 1}:
+        failures.append(
+            f"remove: absent nudge must not touch settings, got {settings!r}"
+        )
+    only = _settings_with(COMMAND)
+    _remove_nudge_hook(only, MARKERS)
+    if only["hooks"]["UserPromptSubmit"] != []:
+        failures.append(f"remove: lone entry should leave an empty list, got {only!r}")
+
+
 def _check_command_both_platform_branches(failures):
     # Both arms of _nudge_command's os.name branch, regardless of the host OS
     # (CI runs this suite on Linux AND Windows; 100% coverage must hold on
@@ -194,6 +240,8 @@ def check(failures):
     _check_legacy_repo_sentinel_migrated(failures)
     _check_stale_duplicate_removed(failures)
     _check_shared_group_preserved(failures)
+    _check_remove_drops_every_nudge_entry(failures)
+    _check_remove_noop_when_absent(failures)
     _check_command_both_platform_branches(failures)
 
 

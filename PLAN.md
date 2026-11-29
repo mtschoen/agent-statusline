@@ -1,5 +1,25 @@
 # agent-statusline - Plan
 
+## Goals
+
+- **Agent rows match the main status line** (milestone: agent-rows, target: none)
+  Disposition: show the cost breakdown, beacon ETA and last turn's cost on
+  agent rows as well as on the main line.
+  Done when: a rendering check confirms that an agent row shows all three
+  fields and that each matches the main line for the same input.
+
+- **Consistent tooling across hosts** (milestone: tooling-clean, target: none)
+  Disposition: keep installer, CI, Pyright and local gate behavior consistent
+  across hosts. Branch housekeeping is part of this goal.
+  Done when: installer, CI, Pyright and local gate checks give the same results
+  on every host, and the milestone's branch housekeeping items are accounted for.
+
+- **One Schoen Lab mod for Claude Code** (milestone: schoen-lab-mod, target: none)
+  Disposition: consolidate the Claude Code hooks and extension functionality
+  into one mod, weighing the tradeoffs between mods and standalone hooks.
+  Done when: one mod provides all existing Claude Code hook and extension
+  behavior, and the tradeoffs of the two approaches are documented.
+
 ## Inbox
 
 - [x] Kimi line 1: optional dim `ui Xms` render-timing suffix. The data is

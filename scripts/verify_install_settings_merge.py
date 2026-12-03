@@ -37,6 +37,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 import installer as install
+from scripts._client_environment import isolated_client_environment
 from scripts._install_stubs import fake_home as _fake_home
 from scripts._server_wait_helpers import server_json_appeared
 from statusline_lib.claude_family_install import (
@@ -50,6 +51,9 @@ from statusline_lib.server_socket import SPAWN_LOCK_FILENAME
 from statusline_lib.settings_io import atomic_write_settings, load_settings
 
 _TEXT_ENCODING = "utf-8"
+_SUBPROCESS_TIMEOUT_SECONDS = int(
+    os.environ.get("STATUSLINE_TEST_SUBPROCESS_TIMEOUT_SECONDS", "60")
+)
 
 
 @contextlib.contextmanager
@@ -521,10 +525,98 @@ def _check_install_claude_normalizes_dot_dot_override(failures):
         )
 
 
+def _copy_checkout_with_spaces(scratch):
+    """Copy the checkout's runnable scripts and statusline_lib into a scratch
+    directory named 'checkout with spaces'."""
+    spaced_repository = os.path.join(scratch, "checkout with spaces")
+    os.makedirs(spaced_repository, exist_ok=True)
+    for entry in os.scandir(REPO):
+        if entry.is_file() and entry.name.endswith((".py", ".sh")):
+            shutil.copy2(entry.path, os.path.join(spaced_repository, entry.name))
+    shutil.copytree(
+        os.path.join(REPO, "statusline_lib"),
+        os.path.join(spaced_repository, "statusline_lib"),
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    return spaced_repository
+
+
+def _clean_windows_shell_environment(home, scratch, state_directory):
+    """Build (command_processor, environment) for an isolated Windows shell
+    check with scratch profile, config, temp, and state directories and a
+    minimal system-only PATH."""
+    system_root = (
+        os.environ.get("SYSTEMROOT")
+        or os.environ.get("WINDIR")
+        or os.path.join(
+            os.path.splitdrive(sys.executable)[0] or "C:", os.sep, "Windows"
+        )
+    )
+    command_processor = os.environ.get("COMSPEC") or os.path.join(
+        system_root, "System32", "cmd.exe"
+    )
+    path_entries = []
+    launcher = shutil.which("py")
+    for candidate in (
+        os.path.dirname(launcher) if launcher else None,
+        os.path.dirname(sys.executable),
+        os.path.dirname(command_processor),
+        os.path.join(system_root, "System32"),
+        system_root,
+    ):
+        if candidate and candidate not in path_entries:
+            path_entries.append(candidate)
+    appdata_directory = os.path.join(scratch, "appdata")
+    local_appdata_directory = os.path.join(scratch, "localappdata")
+    config_directory = os.path.join(scratch, "config")
+    temp_directory = os.path.join(scratch, "temp")
+    for directory in (
+        appdata_directory,
+        local_appdata_directory,
+        config_directory,
+        temp_directory,
+    ):
+        os.makedirs(directory, exist_ok=True)
+    environment = isolated_client_environment(
+        home,
+        state_directory=state_directory,
+        encoding=_TEXT_ENCODING,
+        APPDATA=appdata_directory,
+        LOCALAPPDATA=local_appdata_directory,
+        XDG_CONFIG_HOME=config_directory,
+        TEMP=temp_directory,
+        TMP=temp_directory,
+        TMPDIR=temp_directory,
+        ANTIGRAVITY_STATE_DIR=state_directory,
+        STATUSLINE_SPAWN_LOCK_STALE_SECONDS="3600",
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.path.join(config_directory, "gitconfig"),
+        COMSPEC=command_processor,
+        ComSpec=None,
+        PATH=os.path.pathsep.join(path_entries),
+        Path=None,
+    )
+    return command_processor, environment
+
+
 def _check_install_antigravity_smoke(failures):
-    with _fake_home() as home:
-        with contextlib.redirect_stdout(io.StringIO()):
-            code = install._install_antigravity(REPO, dry_run=False)
+    with _fake_home() as home, _tmp_dir() as scratch:
+        spaced_repository = _copy_checkout_with_spaces(scratch)
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "install.py",
+                    "--repo",
+                    spaced_repository,
+                    "--platform",
+                    "antigravity",
+                ],
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = install.main()
         if code != 0:
             failures.append(
                 f"install.py antigravity smoke should return 0, got {code!r}"
@@ -545,6 +637,42 @@ def _check_install_antigravity_smoke(failures):
         if "--statusline-platform antigravity" not in command:
             failures.append(
                 f"antigravity command should carry the routing flag, got {command!r}"
+            )
+        if os.name != "nt":
+            return
+        with _isolated_state_spawn_lock_held() as (_inherited, state_directory):
+            command_processor, environment = _clean_windows_shell_environment(
+                home, scratch, state_directory
+            )
+            result = subprocess.run(
+                f'"{command_processor}" /d /s /c {command}',
+                executable=command_processor,
+                input="{}",
+                capture_output=True,
+                text=True,
+                encoding=_TEXT_ENCODING,
+                errors="replace",
+                cwd=scratch,
+                timeout=_SUBPROCESS_TIMEOUT_SECONDS,
+                env=environment,
+                check=False,
+            )
+            server_info_path = os.path.join(state_directory, "server.json")
+            if server_json_appeared(server_info_path):
+                failures.append(
+                    "antigravity statusLine command should not have spawned a "
+                    f"real server (spawn lock held): {server_info_path} appeared"
+                )
+        if result.returncode != 0:
+            failures.append(
+                "antigravity statusLine command failed across cmd.exe with a "
+                f"spaced checkout (exit {result.returncode}): "
+                f"command={command!r} stderr={result.stderr!r}"
+            )
+        if not result.stdout.strip():
+            failures.append(
+                "antigravity statusLine command should write a non-empty "
+                f"status line, got stdout={result.stdout!r}"
             )
 
 

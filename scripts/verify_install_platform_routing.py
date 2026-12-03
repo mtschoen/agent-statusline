@@ -29,23 +29,42 @@ from statusline_lib.platform_commands import _commands_for_platform
 
 
 def _check_antigravity_windows_command_has_platform_flag(failures):
-    real_name = os.name
-    try:
-        os.name = "nt"
-        _main_t, _sub_t, main_cmd, sub_cmd = _commands_for_platform(
-            "/repo", platform="antigravity"
-        )
-    finally:
-        os.name = real_name
+    for repository in ("/repo", "C:/checkout with spaces"):
+        real_name = os.name
+        try:
+            os.name = "nt"
+            (
+                main_target,
+                _subagent_target,
+                main_command,
+                subagent_command,
+            ) = _commands_for_platform(repository, platform="antigravity")
+        finally:
+            os.name = real_name
 
-    if "--statusline-platform antigravity" not in main_cmd:
-        failures.append(
-            f"nt antigravity main command missing platform flag: {main_cmd!r}"
+        expected_target = f"{repository}/statusline.py"
+        expected_command = (
+            f'py -3 "{expected_target}" --statusline-platform antigravity'
         )
-    if "--statusline-platform antigravity" not in sub_cmd:
-        failures.append(
-            f"nt antigravity subagent command missing platform flag: {sub_cmd!r}"
-        )
+        if main_target != expected_target:
+            failures.append(
+                f"nt antigravity main target for {repository!r}: "
+                f"expected {expected_target!r}, got {main_target!r}"
+            )
+        if main_command != expected_command:
+            failures.append(
+                f"nt antigravity main command for {repository!r}: "
+                f"expected {expected_command!r}, got {main_command!r}"
+            )
+        if "--statusline-platform antigravity" not in main_command:
+            failures.append(
+                f"nt antigravity main command missing platform flag: {main_command!r}"
+            )
+        if "--statusline-platform antigravity" not in subagent_command:
+            failures.append(
+                f"nt antigravity subagent command missing platform flag: "
+                f"{subagent_command!r}"
+            )
 
 
 def _check_antigravity_posix_command_has_platform_flag(failures):

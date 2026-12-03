@@ -42,7 +42,7 @@ def _commands_for_platform(repo, platform="claude"):
             return (
                 main_target,
                 subagent_target,
-                f"py -3 {main_target} --statusline-platform antigravity",
+                f'py -3 "{main_target}" --statusline-platform antigravity',
                 f"py -3 {subagent_target} --statusline-platform antigravity",
             )
         return (

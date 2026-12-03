@@ -29,6 +29,7 @@ import json
 import os
 import sys
 
+from statusline_lib.agy_install import plan_agy_install
 from statusline_lib.claude_family_install import (
     build_server_hook,
     describe_statusline_family,
@@ -91,10 +92,8 @@ def _parse_args():
 
 
 def _report_walker():
-    # Optional native pace-walker (claude-walker). Pure speedup -- the Python
-    # fallback runs identically when it isn't found. statusline_lib is already
-    # imported (top-level nudge_install import), so no sys.path setup is needed
-    # here; the guard only covers _find_walker_binary being absent.
+    # Optional native pace-walker (agent-walker). Pure speedup -- the Python
+    # fallback runs identically when it isn't found.
     try:
         from statusline_lib import _find_walker_binary
 
@@ -106,7 +105,7 @@ def _report_walker():
     else:
         print("  walker (native):    not found -- using Python fallback")
         print(
-            "                      build ~/claude-walker/cpp or set CLAUDE_WALKER_BIN to enable"
+            "                      build ~/agent-walker/cpp or set AGENT_WALKER_BIN to enable"
         )
 
 
@@ -303,10 +302,9 @@ def _install_claude_family(
         if dry_run:
             print(f"# {settings_path} already current -- nothing to write")
         else:
-            print(f"already current: {settings_path}")
-            for line in description:
-                print(line)
-            print("Nothing to do.")
+            _print_install_report(
+                f"already current: {settings_path}", description, "Nothing to do."
+            )
         return 0
 
     merge_statusline_family_settings(
@@ -314,14 +312,11 @@ def _install_claude_family(
     )
 
     if dry_run:
-        print(f"# would write to {settings_path}")
-        print(json.dumps(settings, indent=2))
+        print(f"# would write to {settings_path}\n{json.dumps(settings, indent=2)}")
         return 0
 
     atomic_write_settings(settings_path, settings)
-    print(f"updated {settings_path}")
-    for line in description:
-        print(line)
+    _print_install_report(f"updated {settings_path}", description)
 
     if on_installed is not None:
         on_installed()
@@ -392,15 +387,27 @@ def _install_qwen(repo, dry_run):
     return 0
 
 
+def _print_install_report(header, description, tail=None):
+    print(header)
+    for line in description:
+        print(line)
+    if tail:
+        print(tail)
+
+
 def _install_antigravity(repo, dry_run):
-    """Install statusLine, subagentStatusLine and the nudge hook for Antigravity."""
-    return _install_claude_family(
-        repo,
-        dry_run,
-        platform="antigravity",
-        settings_path=os.path.expanduser("~/.gemini/antigravity-cli/settings.json"),
-        session_label="Antigravity CLI",
+    """Install statusLine in ~/.gemini/antigravity-cli/settings.json and
+    SessionStart + PreInvocation wrap-nudge hooks in ~/.gemini/config/hooks.json."""
+    code, errors, output_lines, writes = plan_agy_install(
+        repo, _load_settings_checked, dry_run
     )
+    for line in errors:
+        print(line, file=sys.stderr)
+    for target_path, document in writes:
+        atomic_write_settings(target_path, document)
+    for line in output_lines:
+        print(line)
+    return code
 
 
 if __name__ == "__main__":

@@ -280,6 +280,18 @@ def _check_app_dir_antigravity_agent_fallback(failures):
                     f"ANTIGRAVITY_CONVERSATION_ID with .gemini present should "
                     f"use the antigravity dir; got {res!r}"
                 )
+            for directory, mode in ((claude_dir, "always"), (anti_dir, "never")):
+                with open(
+                    os.path.join(directory, ".statusline-prefs.json"),
+                    "w",
+                    encoding="utf-8",
+                ) as handle:
+                    settings = {"STATUSLINE_COMPACT": mode}
+                    if directory == claude_dir:
+                        settings["STATUSLINE_FABLE_QUOTA_HOST"] = "quota.example"
+                    json.dump(settings, handle)
+            if prefs.load_prefs() != {"STATUSLINE_COMPACT": "never"}:
+                failures.append("Antigravity must read only its own prefs file")
     finally:
         os.environ.clear()
         os.environ.update(original_environ)

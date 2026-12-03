@@ -10,9 +10,11 @@
   "devDependencies": {
     "@schoen/aislop": "0.12.3"
   },
-  "overridesComment": "Patched TRANSITIVE dependencies of @schoen/aislop (dev tooling only). Advisory floors verified with npm audit and registry metadata 2026-11-06: fast-uri 3.1.9 (GHSA-hrr3-gc8f-f4qj and later advisories), adm-zip 0.6.1 (seven advisories), hono 4.13.16 (GHSA-hxh3-vqpv-xpqv and later advisories, through GHSA-4m76-xfj5-7975), ip-address 10.7.4 (GHSA-j6r3-76f7-8jcv and GHSA-h3mg-xc3c-68pw), smol-toml 1.9.0 (GHSA-7w5x-hrqm-74c2, GHSA-r4xh-jqrq-34v2). These five packages use exact lowest patched versions to keep the security refresh narrow. Other existing floors remain unchanged. Drop an entry once the fork's dependency range excludes vulnerable versions.",
+  "overridesComment": "Patched TRANSITIVE dependencies of @schoen/aislop (dev tooling only). Advisory floors verified with npm audit and registry metadata 2026-12-02: tar 8.0.2 (GHSA-25mm-r35j-6hgm through GHSA-9hmx-4f52-v64x), cross-spawn 7.1.0 (GHSA-ghv9-86vm-4v8m), ws 8.23.0 (GHSA-37g9-w4hg-h9qr), fast-uri 3.1.9 (GHSA-hrr3-gc8f-f4qj and later advisories), adm-zip 0.6.1 (seven advisories), hono 4.13.16 (GHSA-hxh3-vqpv-xpqv through GHSA-4m76-xfj5-7975), ip-address 10.7.4 (GHSA-j6r3-76f7-8jcv and GHSA-h3mg-xc3c-68pw), smol-toml 1.9.0 (GHSA-7w5x-hrqm-74c2, GHSA-r4xh-jqrq-34v2). Exact lowest patched versions keep the security refresh narrow. Drop an entry once the fork's dependency range excludes vulnerable versions.",
   "overrides": {
-    "tar": "^7.5.22",
+    "tar": "8.0.2",
+    "cross-spawn": "7.1.0",
+    "ws": "8.23.0",
     "fast-uri": "3.1.9",
     "adm-zip": "0.6.1",
     "hono": "4.13.16",

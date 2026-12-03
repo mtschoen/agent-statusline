@@ -31,12 +31,15 @@ def ctx_window_for_model(model_id):
     window is unknown -- format_context renders the denominator as `???` rather
     than asserting a wrong number.
 
-    Fable/Mythos are natively 1M, as is the `[1m]` opt-in runtime tier. Opus and
-    Sonnet went natively 1M at 4.6 (per the Claude model catalog, 2026-06); older
-    versions are 200K. Haiku is 200K. A versionless opus/sonnet alias or an
-    unrecognized family is unknown -> 0. The main script doesn't need this --
-    the payload carries `context_window.context_window_size` directly."""
+    Fable/Mythos are natively 1M, as is the `[1m]` opt-in runtime tier. Gemini
+    and Antigravity Orchestrator models run on a 1,048,576-token window. Opus
+    and Sonnet went natively 1M at 4.6 (per the Claude model catalog, 2026-06);
+    older versions are 200K. Haiku is 200K. A versionless opus/sonnet alias or
+    an unrecognized family is unknown -> 0. Antigravity also uses this when
+    its main payload does not report a positive context window size."""
     mid = (model_id or "").lower()
+    if "gemini" in mid or "orchestrator" in mid:
+        return 1_048_576
     if "fable" in mid or "mythos" in mid or "[1m]" in mid:
         return 1_000_000
     if _re.search(r"claude-3[.-]", mid):
@@ -52,6 +55,25 @@ def ctx_window_for_model(model_id):
     if "haiku" in mid:
         return 200_000
     return 0
+
+
+def _parse_autocompact_override(raw_override, window_size):
+    """Parse AGY_CLI_AUTO_COMPACT_OVERRIDE ('900K', '80%', '1M', '900000', 'off')
+    into compact trigger token count, or None when unparseable."""
+    text = (raw_override or "").strip().lower()
+    if not text:
+        return None
+    if text in ("off", "false", "0", "none", "disable", "disabled"):
+        return window_size
+    with contextlib.suppress(ValueError):
+        if text.endswith("%"):
+            return int(window_size * float(text[:-1]) / 100.0)
+        if text.endswith("k"):
+            return int(float(text[:-1]) * 1_000)
+        if text.endswith("m"):
+            return int(float(text[:-1]) * 1_000_000)
+        return int(float(text))
+    return None
 
 
 def format_context(ctx_used, window_size, model_id="", show_denom=True, show_pct=True):
@@ -81,10 +103,15 @@ def format_context(ctx_used, window_size, model_id="", show_denom=True, show_pct
             text += f" / {CTX_DENOM}???{RESET}"
         return text
     override = os.environ.get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+    agy_override = os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
     compact_tokens = max(0, window_size - COMPACT_BUFFER_TOKENS)
     if override:
         with contextlib.suppress(ValueError):
             compact_tokens = int(window_size * float(override) / 100)
+    elif agy_override:
+        parsed_compact = _parse_autocompact_override(agy_override, window_size)
+        if parsed_compact is not None:
+            compact_tokens = max(0, parsed_compact)
     red_tokens = max(0, compact_tokens - RED_MARGIN_TOKENS)
     is_1m = window_size >= 1_000_000 or "[1m]" in (model_id or "")
     # The fixed 1M-tier anchors (250K yellow, 500K orange) only make sense
@@ -122,6 +149,7 @@ def format_context(ctx_used, window_size, model_id="", show_denom=True, show_pct
 # coloured badge never reads as a warning or a metric. Shared by the main and
 # subagent statuslines.
 _MODEL_BADGES = [
+    (("orchestrator",), "orchestrator", "\x1b[38;5;111m"),  # sky blue
     (("opus",), "opus", "\x1b[35m"),  # magenta
     (("sonnet",), "sonnet", "\x1b[36m"),  # cyan
     (("haiku",), "haiku", "\x1b[34m"),  # blue
@@ -129,29 +157,43 @@ _MODEL_BADGES = [
     # Qwen model families (for Qwen Code port)
     (("qwen-coder", "qwen2.5-coder"), "qwen-coder", "\x1b[96m"),  # bright cyan
     (("qwen",), "qwen", "\x1b[94m"),  # bright blue
-    # Gemini (Antigravity CLI): flash/pro get their own colors below in
+    # Gemini (Antigravity CLI): size/tier variants get their own colors below in
     # _GEMINI_VARIANT_COLORS; this entry is the bright-green fallback for a
-    # variant neither of those cover (e.g. a bare "Gemini" or "Ultra" id).
+    # variant none of those cover (e.g. a bare "Gemini" or "Ultra" id).
     (("gemini",), "gemini", "\x1b[92m"),  # bright green
 ]
 
-# Gemini ids are space-separated ("Gemini 3.5 Flash (High)"), unlike Claude's
-# hyphenated ids the other families' `key-version` regex assumes, so version
-# extraction gets its own pattern rather than reusing _version_for.
+# Gemini ids may be space-separated ("Gemini 4 Carbon (High)", "Gemini 3.5 Flash
+# (High)") or slug-form ("gemini-4-carbon-high"), so version extraction gets its
+# own pattern rather than reusing _version_for.
 _GEMINI_VERSION_RE = _re.compile(r"gemini[\s-]?(\d+(?:\.\d+)?)")
 _GEMINI_TIER_RE = _re.compile(r"\(([^)]+)\)")
+_SLUG_EFFORT_RE = _re.compile(r"(?:^|[\s-])(low|medium|high|xhigh|max)$")
+_EFFORT_LABELS = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh",
+    "max": "Max",
+}
+_GEMINI_ELEMENT_VARIANTS = ("carbon", "neon", "argon", "hydrogen")
+_ORCHESTRATOR_VARIANTS = (*_GEMINI_ELEMENT_VARIANTS, "opus", "sonnet", "haiku", "fable")
 _GEMINI_VARIANT_COLORS = {
-    "flash": "\x1b[93m",  # bright yellow -- fast tier
-    "pro": "\x1b[95m",  # bright magenta -- flagship tier
+    "carbon": "\x1b[38;5;213m",  # bright orchid -- heavy Gemini 4 tier
+    "neon": "\x1b[38;5;177m",  # bright violet -- flagship Gemini 4 tier
+    "argon": "\x1b[96m",  # bright cyan -- balanced Gemini 4 tier
+    "hydrogen": "\x1b[38;5;228m",  # pale bright yellow -- fast Gemini 4 tier
+    "flash": "\x1b[93m",  # bright yellow -- fast legacy tier
+    "pro": "\x1b[95m",  # bright magenta -- flagship legacy tier
 }
 
 
 def _version_for(mid, key):
     """Extract a dotted version following the family `key` in a model id, e.g.
-    `claude-opus-4-8` -> "4.8" and `claude-fable-5` -> "5". Returns "" when no
-    version component is present (e.g. an aliased id like `opus`).
+    `claude-opus-4-8` -> "4.8", `claude-fable-5` -> "5", and `claude opus 5.5`
+    -> "5.5". Returns "" when no version component is present (e.g. `opus`).
     """
-    match = _re.search(rf"{key}-(\d+)(?:-(\d+))?", mid)
+    match = _re.search(rf"{key}[\s-]+(\d+)(?:[.-](\d+))?", mid)
     if not match:
         return ""
     major, minor = match.group(1), match.group(2)
@@ -180,56 +222,83 @@ def _gemini_version_for(mid):
 
 
 def _gemini_variant_for(mid):
-    """Extract the flash/pro tier from a lowercased Gemini id. Returns "" for
-    an unrecognized or absent variant (falls back to the plain 'gemini' badge)."""
-    if "flash" in mid:
-        return "flash"
-    if "pro" in mid:
-        return "pro"
+    """Extract the Gemini size/tier variant from a lowercased model id.
+    Element modifiers (carbon/neon/argon/hydrogen) are checked before pro/flash
+    so slug ids like 'gemini-pro-orchestrator-neon' resolve their element tier."""
+    variants = (
+        _ORCHESTRATOR_VARIANTS
+        if "orchestrator" in mid
+        else (*_GEMINI_ELEMENT_VARIANTS, "flash", "pro")
+    )
+    for variant in variants:
+        if variant in mid:
+            return variant
     return ""
 
 
-def _gemini_tier_for(raw_model_id):
-    """Extract Antigravity's parenthesized reasoning tier ('Gemini 3.5 Flash
-    (High)' -> 'High') from the RAW (non-lowercased) id, so the tag preserves
-    its original casing. Returns "" when no parenthesized tier is present."""
-    match = _GEMINI_TIER_RE.search(raw_model_id or "")
-    return match.group(1).strip() if match else ""
+def _gemini_tier_for(raw_model_id, effort=""):
+    """Extract Antigravity's reasoning tier ('Gemini 4 Carbon (High)' -> 'High',
+    'gemini-4-carbon-high' -> 'High') from the raw model id or explicit `effort`.
+    Parenthesized element names like 'Orchestrator (Carbon)' are skipped because
+    the element is already folded into the badge label."""
+    raw_text = str(raw_model_id or "")
+    variants = (
+        _ORCHESTRATOR_VARIANTS
+        if "orchestrator" in raw_text.lower()
+        else _GEMINI_ELEMENT_VARIANTS
+    )
+    for match in _GEMINI_TIER_RE.finditer(raw_text):
+        candidate = match.group(1).strip()
+        if candidate and candidate.lower() not in variants:
+            return candidate
+    slug_match = _SLUG_EFFORT_RE.search(raw_text.lower())
+    if slug_match:
+        return _EFFORT_LABELS[slug_match.group(1)]
+    explicit = str(effort or "").strip()
+    if explicit:
+        return _EFFORT_LABELS.get(explicit.lower(), explicit)
+    return ""
 
 
-def _format_gemini_badge(mid, raw_model_id, fallback_color, fallback_label):
-    """Gemini family badge: flash and pro get distinct colors (fast vs.
-    flagship tier), matching the per-family color philosophy the other badges
-    use, rather than one color for the whole family the way Qwen's
-    version+size badge does. An unrecognized variant falls back to the plain
-    green 'gemini' entry. The `(High)`-style reasoning tier Antigravity
-    appends to the model name is rendered as a separate, compact suffix tag
-    (mauve, like the unknown-family fallback color) rather than folded into
-    the badge name, so it reads as a modifier on the model, not part of its
-    identity."""
+def _append_tier_tag(badge, tier):
+    if not tier:
+        return badge
+    return f"{badge} {CTX_DENOM}({tier}){RESET}"
+
+
+def _format_orchestrator_badge(mid, raw_model_id, color, label, effort=""):
+    variant = _gemini_variant_for(mid)
+    full_label = f"{label}-{variant}" if variant else label
+    badge = f"{color}{full_label}{RESET}"
+    return _append_tier_tag(badge, _gemini_tier_for(raw_model_id, effort))
+
+
+def _format_gemini_badge(mid, raw_model_id, fallback_color, fallback_label, effort=""):
+    """Gemini family badge: element and legacy tiers get distinct colors, while
+    unrecognized variants fall back to the plain green 'gemini' entry. Gemini 4
+    element modifiers render as `gemini4-carbon (High)` (version before the
+    element modifier, matching 'Gemini 4 Carbon'); legacy Flash/Pro keep
+    `gemini-flash3.5` / `gemini-pro2.0`."""
     version = _gemini_version_for(mid)
     variant = _gemini_variant_for(mid)
     color = _GEMINI_VARIANT_COLORS.get(variant, fallback_color)
-    label = f"gemini-{variant}" if variant else fallback_label
-    badge = f"{color}{label}{version}{RESET}"
-    tier = _gemini_tier_for(raw_model_id)
-    if tier:
-        badge += f" {CTX_DENOM}({tier}){RESET}"
-    return badge
+    if variant in _GEMINI_ELEMENT_VARIANTS:
+        text = f"gemini{version}-{variant}"
+    elif variant:
+        text = f"gemini-{variant}{version}"
+    else:
+        text = f"{fallback_label}{version}"
+    badge = f"{color}{text}{RESET}"
+    return _append_tier_tag(badge, _gemini_tier_for(raw_model_id, effort))
 
 
-def format_model_badge(model_id, display_name=""):
-    """Colored short model-family badge, e.g. magenta `opus4.8[1m]`.
+def format_model_badge(model_id, display_name="", effort=""):
+    """Colored short model-family badge, e.g. magenta `opus4.8[1m]` or orchid
+    `gemini4-carbon (High)`.
 
     Inserts the version when the id carries one and appends the `[1m]`
-    runtime-tier suffix when present. An empty id returns "" so the caller can
-    omit the segment.
-
-    For Qwen models (e.g. 'qwen-3-235b'), shows version + size like 'qwen3·235b'.
-
-    Unknown families fall back to the payload's human-readable `display_name`
-    (e.g. "Fable 5"), or the raw id sans `claude-` prefix when no display name
-    is given - a bare `?` only when we have nothing else to show.
+    runtime-tier suffix or Antigravity `(High)` reasoning tier when present. An
+    empty id returns "" so the caller can omit the segment.
     """
     if not model_id:
         return ""
@@ -243,9 +312,14 @@ def format_model_badge(model_id, display_name=""):
                     size = _qwen_size_for(mid)
                     size_part = f"·{size}" if size else ""
                     return f"{color}{label}{version}{size_part}{RESET}"
+                if key == "orchestrator":
+                    return _format_orchestrator_badge(
+                        mid, model_id, color, label, effort
+                    )
                 if key == "gemini":
-                    return _format_gemini_badge(mid, model_id, color, label)
+                    return _format_gemini_badge(mid, model_id, color, label, effort)
                 version = _version_for(mid, key)
-                return f"{color}{label}{version}{suffix}{RESET}"
+                badge = f"{color}{label}{version}{suffix}{RESET}"
+                return _append_tier_tag(badge, _gemini_tier_for(model_id, effort))
     fallback = str(display_name or "").strip() or _re.sub(r"^claude-", "", model_id)
     return f"{CTX_DENOM}{fallback or '?'}{RESET}"

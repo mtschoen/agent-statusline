@@ -37,6 +37,15 @@ from statusline_lib import (
     visible_width,
     weekly_exhaustion,
 )
+from statusline_lib.agy import (
+    agy_quota_to_rate_limits,
+    agy_quota_to_utilization_windows,
+    format_agy_metadata_tags,
+    format_agy_subagents,
+    resolve_agy_model,
+)
+from statusline_lib.agy_transcript import resolve_agy_transcript_path
+from statusline_lib.badge import ctx_window_for_model
 from statusline_lib.beacon import _find_session_jsonl
 from statusline_lib.gitref import _git_ref_raw_cached
 from statusline_lib.render_line2 import Line2Inputs, hide_cost, render_line2
@@ -130,8 +139,16 @@ def _line1(
     state_tag = format_agent_state(d.get("agent_state"))
     if state_tag:
         line1 = f"{line1} {state_tag}"
+    agy_tags = format_agy_metadata_tags(d)
+    if agy_tags:
+        line1 = f"{line1} {agy_tags}"
     session_id = d.get("session_id") or d.get("conversation_id")
-    session_name = d.get("session_name") or d.get("session_title") or d.get("title")
+    session_name = (
+        d.get("session_name")
+        or d.get("session_title")
+        or d.get("conversation_title")
+        or d.get("title")
+    )
     line1 = _append_session_id(line1, session_id)
     line1 = _append_turn_count(line1, turns_summary)
     return _append_session_name(line1, session_name, terminal_width_hint)
@@ -206,13 +223,24 @@ def _beacon_line(session_id):
     return beacon_summary
 
 
-def context_usage(payload):
+def context_usage(payload, model_id=""):
     """(context_used, window_size, current_usage) from context_window.
 
     Anchored on token counts rather than the payload's used_percentage, which
     rounds to whole percent (10K tokens of slop on a 1M window)."""
     context_window = payload.get("context_window") or {}
-    window_size = context_window.get("context_window_size") or 200_000
+    raw_size = context_window.get("context_window_size")
+    if (
+        isinstance(raw_size, (int, float))
+        and not isinstance(raw_size, bool)
+        and 1 <= raw_size < float("inf")
+    ):
+        window_size = int(raw_size)
+    elif payload.get("product") == "antigravity":
+        effective_model = model_id or (payload.get("model") or {}).get("id") or ""
+        window_size = ctx_window_for_model(effective_model)
+    else:
+        window_size = 200_000
     current_usage = context_window.get("current_usage") or {}
     context_used = (
         (current_usage.get("input_tokens") or 0)
@@ -223,50 +251,63 @@ def context_usage(payload):
 
 
 def transcript_path_for(payload):
-    """The session transcript path: the payload's own field, else the
-    filename scan by session id. "" when neither resolves."""
-    path = payload.get("transcript_path")
-    if path:
+    """The session transcript path: the payload's own field when it exists on
+    disk, else Antigravity path repair or filename scan by session id."""
+    path = payload.get("transcript_path") or ""
+    if path and os.path.isfile(path):
         return path
     session_id = payload.get("session_id") or payload.get("conversation_id") or ""
-    if not session_id:
-        return ""
-    return _find_session_jsonl(session_id) or ""
+    repaired = resolve_agy_transcript_path(path, session_id)
+    if repaired:
+        return repaired
+    if session_id:
+        return _find_session_jsonl(session_id) or path
+    return path
+
+
+def _resolve_cost_summary(cost, walk, is_agy):
+    """Build line-2 cost summary from payload `cost` and transcript `walk`,
+    honoring explicit zero `total_usd` / `subagent_usd` rather than treating
+    zero as omitted."""
+    payload_total = cost.get("total_cost_usd")
+    if payload_total is None:
+        payload_total = cost.get("total_usd")
+    authoritative_total = (
+        payload_total if payload_total is not None else (walk["cost"] if is_agy else 0)
+    )
+    payload_subagent = cost.get("subagent_usd")
+    subagent_cost = (
+        payload_subagent if payload_subagent is not None else walk["subagent_cost"]
+    )
+    return format_cost_with_subagents(authoritative_total, walk["cost"], subagent_cost)
 
 
 def render_claude_statusline(
-    payload, cwd, walk, now, *, state_directory=None, session_count=None
+    payload, cwd, walk, now, *, state_directory=None, session_count=None, agy_model=None
 ):
-    """Render the Claude Code and Antigravity CLI status line from an already
-    computed transcript `walk`.
-
-    The walk is a parameter, not something this function computes: the
-    resident server maintains one accumulator per session and folds in only
-    the transcript bytes appended since the last render, so re-walking here
-    would undo the entire point of the server. The spinner uses the supplied
-    render timestamp."""
+    """Render from the supplied walk; the resident server folds it incrementally."""
     workspace = payload.get("workspace") or {}
     # current_dir follows shell `cd`; project_dir is the fixed launch dir.
     cwd_display = _format_cwd(workspace.get("project_dir") or "", cwd)
 
-    # --- Context: anchored on token counts (avoids the 1% rounding in the
-    # payload's used_percentage -- 10K-token slop on a 1M window).
-    context_used, window_size, current_usage = context_usage(payload)
-    model_obj = payload.get("model") or {}
-    model_id = model_obj.get("id") or ""
-    model_summary = format_model_badge(model_id, model_obj.get("display_name") or "")
+    is_agy = payload.get("product") == "antigravity"
+    if is_agy:
+        model_id, display_name, effort = agy_model or resolve_agy_model(payload, walk)
+    else:
+        model_obj = payload.get("model") or {}
+        model_id, display_name, effort = (
+            model_obj.get("id") or "",
+            model_obj.get("display_name") or "",
+            model_obj.get("effort") or "",
+        )
+    context_used, window_size, current_usage = context_usage(payload, model_id)
+    model_summary = format_model_badge(model_id, display_name, effort=effort)
 
     session_id = payload.get("session_id") or payload.get("conversation_id") or ""
     transcript_path = transcript_path_for(payload)
 
-    # Payload total_cost_usd already includes subagent spend, so the subagent
-    # estimate is shown as a share of it, never added; walk["cost"] (parent +
-    # subagents) is the like-for-like figure for flagging drift.
     cost = payload.get("cost") or {}
-    authoritative_total = cost.get("total_cost_usd") or 0
-    cost_summary = format_cost_with_subagents(
-        authoritative_total, walk["cost"], walk["subagent_cost"]
-    )
+    cost_summary = _resolve_cost_summary(cost, walk, is_agy)
     # Session diffstat (+A/-B) straight from the payload; not money, so it shows
     # even under STATUSLINE_HIDE_COST.
     lines_summary = format_lines(
@@ -275,15 +316,23 @@ def render_claude_statusline(
 
     # Daily budget is flag-independent; compute once outside the compact loop.
     rate_limits = payload.get("rate_limits")
-    capture_utilization_samples(rate_limits, now)
-    day_budget_summary = format_day_budget(rate_limits)
+    agy_quota = payload.get("quota")
+    effective_rate_limits = rate_limits or (
+        agy_quota_to_rate_limits(agy_quota) if is_agy else None
+    )
+    sample_windows = (
+        rate_limits
+        if rate_limits is not None
+        else (agy_quota_to_utilization_windows(agy_quota) if is_agy else None)
+    )
+    capture_utilization_samples(sample_windows, now)
+    day_budget_summary = format_day_budget(effective_rate_limits)
 
     # Antigravity CLI carries terminal width in the payload (no $COLUMNS env
     # var); Claude Code sets $COLUMNS directly, which always wins when present
     # (see compact.py). Threaded through both line 1's title fit-check and
     # line 2's compact-mode resolution.
     terminal_width_hint = payload.get("terminal_width")
-    is_agy = payload.get("product") == "antigravity"
 
     spinner = spinner_frame(now)
     turns_summary = format_turn_count(walk["user_prompts"], walk["assistant_turns"])
@@ -322,12 +371,19 @@ def render_claude_statusline(
     # exhaustion clock (only past 90% and projected to run out before reset),
     # then the live turn beacon + calibrated ETA (only while a turn is in
     # flight). Any may be absent; join with the same separator the beacon uses.
+    first_ts = walk.get("first_ts")
+    timing_cost = (
+        cost
+        if cost.get("total_duration_ms") or not first_ts or now <= first_ts
+        else {**cost, "total_duration_ms": int((now - first_ts) * 1000)}
+    )
     line3 = "  ·  ".join(
         part
         for part in (
-            format_session_timing(cost),
-            weekly_exhaustion(rate_limits),
+            format_session_timing(timing_cost),
+            weekly_exhaustion(effective_rate_limits),
             format_teammates(session_id, transcript_path, app_dir(), now),
+            format_agy_subagents(payload.get("subagents")),
             _beacon_line(session_id),
             format_render_suffix(session_id, state_directory),
         )

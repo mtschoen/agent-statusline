@@ -142,7 +142,7 @@ def _count_one(target_cwd, psutil, scan):
         return 0
 
 
-_AGENT_PROCESS_NAMES = ("claude", "claude.exe", "qwen", "qwen.exe")
+_AGENT_PROCESS_NAMES = ("claude", "claude.exe", "qwen", "qwen.exe", "agy", "agy.exe")
 _NODE_PROCESS_NAMES = ("node", "node.exe")
 
 

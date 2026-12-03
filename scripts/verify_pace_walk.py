@@ -29,7 +29,7 @@ def _pin(now, hourly):
     real_now = pace._now_unix
     real_cached = pace._pace_hourly_cached
     pace._now_unix = lambda: now
-    pace._pace_hourly_cached = lambda _ws: hourly
+    pace._pace_hourly_cached = lambda _ws, _pool=None: hourly
     return real_now, real_cached
 
 
@@ -51,7 +51,7 @@ def _check_weekly_deltas_none_guards(failures):
     real_now = pace._now_unix
     real_cached = pace._pace_hourly_cached
     pace._now_unix = lambda: _WIN_START - 3600
-    pace._pace_hourly_cached = lambda _ws: [1.0] * 10
+    pace._pace_hourly_cached = lambda _ws, _pool=None: [1.0] * 10
     try:
         if pace._weekly_deltas(50, resets_at, _PERIOD) is not None:
             failures.append("elapsed<=0 should return None")
@@ -62,7 +62,7 @@ def _check_weekly_deltas_none_guards(failures):
     real_now = pace._now_unix
     real_cached = pace._pace_hourly_cached
     pace._now_unix = lambda: _WIN_START + _PERIOD + 3600
-    pace._pace_hourly_cached = lambda _ws: [1.0] * 10
+    pace._pace_hourly_cached = lambda _ws, _pool=None: [1.0] * 10
     try:
         if pace._weekly_deltas(50, resets_at, _PERIOD) is not None:
             failures.append("remaining<=0 should return None")
@@ -84,7 +84,7 @@ def _check_weekly_deltas_cumulative_none(failures):
     real_cached = pace._pace_hourly_cached
     real_project_delta = pace.project_delta
     pace._now_unix = lambda: _WIN_START + 84 * 3600
-    pace._pace_hourly_cached = lambda _ws: [1.0] * 84
+    pace._pace_hourly_cached = lambda _ws, _pool=None: [1.0] * 84
     pace.project_delta = lambda *arguments, **keywords: (None, None)
     try:
         if pace._weekly_deltas(50, resets_at, _PERIOD) is not None:

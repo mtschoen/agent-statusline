@@ -421,12 +421,17 @@ def main(kind, argv=None):
         return 0
 
     if "--ensure-server" in arguments and _python_too_old():
+        if platform_name() == "antigravity":
+            sys.stdout.write("{}\n")
         return 0
 
     info = read_server_info(server_info_path())
     if "--ensure-server" in arguments:
-        # The SessionStart path: no stdin, no output, a live server behind it.
+        # The SessionStart path: no stdin, no output on Claude; `{}` on
+        # Antigravity CLI, which parses every hook's stdout as JSON.
         _, reason = _ask_server(_LIVENESS_KIND, {}, info)
+        if platform_name() == "antigravity":
+            sys.stdout.write("{}\n")
     else:
         payload = _payload_from_stdin()
         reply, reason = _ask_server(kind, payload, info)

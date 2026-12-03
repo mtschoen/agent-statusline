@@ -13,6 +13,7 @@ Imports:
           performed, well after both modules have finished loading.
 """
 
+from .agy_transcript import entry_timestamp_seconds, extract_agy_model_selection
 from .base import _json_loads
 
 
@@ -39,9 +40,12 @@ def new_walk_accumulator():
         "track_evictions": False,
         "track_user_prompts": False,
         "last_model": "",
+        "selected_model": "",
+        "selected_model_from": "",
         "last_input": 0,
         "last_cache_create": 0,
         "last_cache_read": 0,
+        "first_ts": None,
         "last_turn_ts": None,
         "last_turn_ttl_seconds": None,
     }
@@ -58,6 +62,15 @@ def fold_transcript_lines(lines, accumulator, seen_ids):
             entry = _json_loads(line)
         except Exception:
             continue
+        if not isinstance(entry, dict):
+            continue
+        if accumulator["first_ts"] is None:
+            accumulator["first_ts"] = entry_timestamp_seconds(entry)
+        selection = extract_agy_model_selection(entry)
+        if selection is not None:
+            accumulator["selected_model_from"], accumulator["selected_model"] = (
+                selection
+            )
         _accumulate_assistant_turn(entry, accumulator, seen_ids)
         _accumulate_user_prompt(entry, accumulator)
 
@@ -92,9 +105,12 @@ def summarize_walk(acc, parent_cost):
         "parent_cost": parent_cost,
         "subagent_cost": acc["cost"] - parent_cost,
         "last_model_id": acc["last_model"],
+        "selected_model": acc["selected_model"],
+        "selected_model_from": acc["selected_model_from"],
         "last_input": acc["last_input"],
         "last_cache_create": acc["last_cache_create"],
         "last_cache_read": acc["last_cache_read"],
+        "first_ts": acc["first_ts"],
         "user_prompts": acc["user_prompts"],
         "assistant_turns": acc["assistant_turns"],
     }

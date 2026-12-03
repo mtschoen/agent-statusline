@@ -69,11 +69,14 @@ Package layout (dependency order, no cycles):
 from .agy import (
     _AGENT_STATE_GLYPHS,
     _AGY_QUOTA_HORIZONS,
-    _agy_most_constrained_window,
     _agy_window_metrics,
+    agy_quota_to_rate_limits,
+    agy_quota_to_utilization_windows,
     format_agent_state,
     format_agy_cache,
+    format_agy_metadata_tags,
     format_agy_quota,
+    format_agy_subagents,
 )
 from .badge import (
     _GEMINI_VARIANT_COLORS,

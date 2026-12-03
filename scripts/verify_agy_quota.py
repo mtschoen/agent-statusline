@@ -22,8 +22,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import statusline_lib.pace as pace
 from statusline_lib.agy import (
     _AGY_QUOTA_HORIZONS,
-    _agy_most_constrained_window,
+    _agy_most_constrained_keyed_window,
     _agy_window_metrics,
+    agy_quota_to_rate_limits,
+    agy_quota_to_utilization_windows,
     format_agy_quota,
 )
 from statusline_lib.base import RESET, ramp_color
@@ -115,24 +117,24 @@ def _check_most_constrained_window_picks_higher_util(failures):
         "gemini-5h": _window(0.9, _HOUR),  # 10% used
         "3p-5h": _window(0.2, _HOUR),  # 80% used -- more constrained
     }
-    best = _agy_most_constrained_window(quota, ("gemini-5h", "3p-5h"))
-    if best is None or abs(best[0] - 80.0) > 0.01:
+    best = _agy_most_constrained_keyed_window(quota, ("gemini-5h", "3p-5h"))
+    if best is None or best[0] != "3p-5h" or abs(best[1] - 80.0) > 0.01:
         failures.append(
-            f"_agy_most_constrained_window: should pick the higher-util candidate, got {best!r}"
+            f"keyed window should pick the higher-util candidate, got {best!r}"
         )
 
 
 def _check_most_constrained_window_missing_keys(failures):
-    if _agy_most_constrained_window({}, ("missing-a", "missing-b")) is not None:
-        failures.append("_agy_most_constrained_window: missing keys should yield None")
+    if _agy_most_constrained_keyed_window({}, ("missing-a", "missing-b")) is not None:
+        failures.append("keyed window: missing keys should yield None")
 
 
 def _check_most_constrained_window_one_side_missing(failures):
     quota = {"gemini-5h": _window(0.5, _HOUR)}
-    best = _agy_most_constrained_window(quota, ("gemini-5h", "3p-5h"))
-    if best is None or abs(best[0] - 50.0) > 0.01:
+    best = _agy_most_constrained_keyed_window(quota, ("gemini-5h", "3p-5h"))
+    if best is None or best[0] != "gemini-5h" or abs(best[1] - 50.0) > 0.01:
         failures.append(
-            f"_agy_most_constrained_window: should use the only usable candidate, got {best!r}"
+            f"keyed window should use the only usable candidate, got {best!r}"
         )
 
 
@@ -264,6 +266,124 @@ def _check_format_agy_quota_color_bands(failures):
         )
 
 
+def _check_quota_converters(failures):
+    if agy_quota_to_rate_limits(None) != {} or agy_quota_to_rate_limits({}) != {}:
+        failures.append("agy_quota_to_rate_limits should return {} on empty input")
+    if (
+        agy_quota_to_utilization_windows(None) != {}
+        or agy_quota_to_utilization_windows({}) != {}
+    ):
+        failures.append(
+            "agy_quota_to_utilization_windows should return {} on empty input"
+        )
+    quota = {
+        "gemini-5h": _window(0.75, 2 * _HOUR),
+        "3p-weekly": _window(0.4, 3 * 86400),
+        123: _window(0.5, _HOUR),
+        "bad": "nope",
+    }
+    rl = agy_quota_to_rate_limits(quota)
+    if abs(rl["five_hour"]["used_percentage"] - 25.0) > 0.01:
+        failures.append(f"unexpected five_hour conversion: {rl!r}")
+    if abs(rl["seven_day"]["used_percentage"] - 60.0) > 0.01:
+        failures.append(f"unexpected seven_day conversion: {rl!r}")
+    windows = agy_quota_to_utilization_windows(quota)
+    if set(windows) != {"gemini-5h", "3p-weekly"}:
+        failures.append(f"unexpected utilization windows: {windows!r}")
+
+
+def _check_weekly_target_uses_winning_pool(failures):
+    import json
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    from statusline_lib import burnrate
+
+    rate_limits = agy_quota_to_rate_limits({"3p-weekly": _window(0.1, _HOUR)})
+    start = _NOW + _HOUR - 7 * 86400
+    with TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        extra_root = Path(temporary) / "claude-extra"
+        claude_transcript = extra_root / "proj" / "native-session.jsonl"
+        claude_transcript.parent.mkdir(parents=True)
+        claude_transcript.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "timestamp": _iso(_NOW - 60),
+                    "message": {
+                        "role": "assistant",
+                        "id": "msg_native_1",
+                        "model": "claude-opus-4-8",
+                        "usage": {"input_tokens": 1_000_000, "output_tokens": 0},
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Inspecting PLANNER_RESPONSE records",
+                            }
+                        ],
+                    },
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        os.utime(claude_transcript, (_NOW, _NOW))
+        transcript = (
+            root / "session" / ".system_generated" / "logs" / "transcript.jsonl"
+        )
+        transcript.parent.mkdir(parents=True)
+        turns = [
+            {
+                "type": "PLANNER_RESPONSE",
+                "created_at": _iso(_NOW - 60),
+                "model": model,
+                "input_tokens": 1_000_000,
+            }
+            for model in ("claude-opus-4-8", "gemini-4-carbon-high", "unpriced-model")
+        ]
+        with (
+            patch.object(pace, "_now_unix", return_value=_NOW),
+            patch.object(
+                pace, "_walker_root_list", return_value=[str(root), str(extra_root)]
+            ),
+            patch.object(pace, "_PACE_HOURLY_CACHE_PATH", root / "cache.json"),
+            patch.object(
+                pace,
+                "request_refresh",
+                side_effect=lambda kind, key: pace.refresh_pace_hourly_cache(key),
+            ),
+            patch.object(burnrate, "_five_min_rate", return_value=0.1),
+            patch.dict(
+                os.environ,
+                STATUSLINE_PREFS_PATH=os.devnull,
+                STATUSLINE_TARGET_RATE="auto",
+            ),
+        ):
+            results = []
+            for count in (1, 3):
+                transcript.write_text(
+                    "".join(json.dumps(turn) + "\n" for turn in turns[:count]),
+                    encoding="utf-8",
+                )
+                os.utime(transcript, (_NOW, _NOW))
+                (root / "cache.json").unlink(missing_ok=True)
+                pace.weekly_sustainable_rate(rate_limits)  # fill the cold cache
+                target = pace.weekly_sustainable_rate(rate_limits)
+                rendered = burnrate.format_burn_rate(rate_limits)
+                results.append((target, rendered))
+            if not results[0][0] or results[0] != results[1]:
+                failures.append(f"non-3p spend changed the weekly target: {results!r}")
+            pool_spend = sum(pace._walk_pace_hourly(start, "3p"))
+            if pool_spend != 5.0:
+                failures.append(
+                    f"expected $5 of Antigravity 3p spend, got ${pool_spend}"
+                )
+            if sum(pace._walk_pace_hourly(start)) <= 0:
+                failures.append("mixed transcript should have spend")
+
+
 def check(failures):
     _check_window_metrics_basic(failures)
     _check_window_metrics_clamps(failures)
@@ -279,6 +399,8 @@ def check(failures):
     _check_format_agy_quota_never_hides_hottest_window(failures)
     _check_format_agy_quota_malformed_never_raises(failures)
     _check_format_agy_quota_color_bands(failures)
+    _check_quota_converters(failures)
+    _check_weekly_target_uses_winning_pool(failures)
 
 
 def main():

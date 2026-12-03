@@ -1,6 +1,6 @@
 """Verify the installer registers agent rows as a Claude Code mod and drops
-subagentStatusLine only when that registration succeeded (Antigravity, which
-shares the merge, keeps subagentStatusLine)."""
+subagentStatusLine when that registration succeeded (Antigravity omits
+subagentStatusLine too, rendering subagents inline on line 3 instead)."""
 
 import contextlib
 import io
@@ -148,8 +148,14 @@ def _check_install_antigravity_keeps_subagent_key(failures):
         path = os.path.join(home, ".gemini", "antigravity-cli", "settings.json")
         with open(path, encoding=_ENCODING) as handle:
             settings = json.load(handle)
-        if code != 0 or "subagentStatusLine" not in settings:
-            failures.append(f"antigravity should keep the key: {code!r} {settings!r}")
+        if (
+            code != 0
+            or "subagentStatusLine" in settings
+            or "statusLine" not in settings
+        ):
+            failures.append(
+                f"antigravity should omit subagentStatusLine and write statusLine: {code!r} {settings!r}"
+            )
 
 
 def check(failures):

@@ -20,6 +20,7 @@ Imports:
 """
 
 import re
+from datetime import datetime, timezone
 
 from .base import _json_loads
 
@@ -43,8 +44,18 @@ def _iter_beacons_in_text(text):
 
 def _iter_assistant_beacons(entry):
     """Yield (timestamp, beacon_dict) for every progress-beacon in a JSONL
-    assistant entry. No-op for non-assistant / malformed entries."""
-    if not isinstance(entry, dict) or entry.get("type") != "assistant":
+    assistant entry (Claude `assistant` or Antigravity `PLANNER_RESPONSE`).
+    No-op for non-assistant / malformed entries."""
+    if not isinstance(entry, dict):
+        return
+    if entry.get("type") == "PLANNER_RESPONSE":
+        ts = entry.get("created_at")
+        text = entry.get("content")
+        if ts and isinstance(text, str):
+            for beacon in _iter_beacons_in_text(text):
+                yield ts, beacon
+        return
+    if entry.get("type") != "assistant":
         return
     ts = entry.get("timestamp")
     if not ts:
@@ -60,7 +71,9 @@ def _iter_assistant_beacons(entry):
 
 
 def _apply_beacon(beacon, ts, state):
-    """Fold one beacon into the (begin_ts, report_ts, begin_eta) anchor state."""
+    """Fold one beacon into the anchor + latest-beacon state."""
+    state["latest_beacon"] = beacon
+    state["latest_ts"] = ts
     kind = beacon.get("kind")
     if kind == "begin":
         state["begin_ts"] = ts
@@ -83,6 +96,34 @@ def _apply_beacon(beacon, ts, state):
         state["begin_eta"] = None
 
 
+def latest_beacon_payload_from_state(state, now_unix=None):
+    """Convert `_scan_beacon_anchors` output into the `beacons-latest` dict
+    shape (`{"beacon": ..., "age_seconds": ...}`) used by `beacon.py`."""
+    if not isinstance(state, dict) or not state.get("latest_beacon"):
+        return None
+    age_seconds = None
+    latest_ts = state.get("latest_ts")
+    if isinstance(latest_ts, str) and latest_ts:
+        try:
+            normalized = (
+                latest_ts.replace("Z", "+00:00")
+                if latest_ts.endswith("Z")
+                else latest_ts
+            )
+            parsed = datetime.fromisoformat(normalized)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            reference = (
+                datetime.now(timezone.utc).timestamp()
+                if now_unix is None
+                else float(now_unix)
+            )
+            age_seconds = max(0.0, reference - parsed.timestamp())
+        except (ValueError, TypeError):
+            age_seconds = None
+    return {"beacon": state["latest_beacon"], "age_seconds": age_seconds}
+
+
 def _scan_beacon_anchors(path):
     """One forward pass over the JSONL, folding every beacon into anchor state.
 
@@ -90,7 +131,13 @@ def _scan_beacon_anchors(path):
     the receive thread. Raises OSError when the file cannot be opened; the
     caller decides what an unreadable transcript means.
     """
-    state = {"begin_ts": None, "report_ts": None, "begin_eta": None}
+    state = {
+        "begin_ts": None,
+        "report_ts": None,
+        "begin_eta": None,
+        "latest_beacon": None,
+        "latest_ts": None,
+    }
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:

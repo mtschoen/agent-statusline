@@ -326,7 +326,7 @@ def _check_bias_cache_never_waits_on_slow_walker(failures, tmpdir):
     figure below is a pure function of whether the walker ran inline: no
     wall clock is read, and a loaded machine cannot change the answer. The
     fake walker also means this never depends on the real
-    claude-walker.exe happening to be fast, which would pass either way."""
+    agent-walker.exe happening to be fast, which would pass either way."""
     cache_path = os.path.join(tmpdir, "bias-cache-slow-walker.json")
     _beacon_mod._BIAS_CACHE_PATH = cache_path
     clock = [0.0]

@@ -10,8 +10,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from statusline_lib.agy import _AGENT_STATE_COLOR, format_agent_state
-from statusline_lib.base import RESET
+from statusline_lib.agy import (
+    _AGENT_STATE_COLOR,
+    format_agent_state,
+    format_agy_metadata_tags,
+    format_agy_subagents,
+)
+from statusline_lib.base import GREEN, ORANGE, RED, RESET, YELLOW
 
 
 def _check_absent_field(failures):
@@ -68,12 +73,80 @@ def _check_non_string_input_coerces(failures):
         )
 
 
+def _check_metadata_tags_and_subagents(failures):
+    if format_agy_metadata_tags(None) != "" or format_agy_metadata_tags({}) != "":
+        failures.append("format_agy_metadata_tags: empty/non-dict should return ''")
+    tags = format_agy_metadata_tags(
+        {
+            "tool_confirmation_pending": True,
+            "cycle_mode": "plan",
+            "sandbox": {"enabled": True},
+            "pending_input_count": 2,
+            "task_count": 1,
+            "artifact_count": 3,
+        }
+    )
+    for expected in (
+        ORANGE,
+        "[! confirm]",
+        "[plan]",
+        "[sandbox]",
+        YELLOW,
+        "[2 queued]",
+        "[1 task]",
+        "[3 artifacts]",
+    ):
+        if expected not in tags:
+            failures.append(
+                f"format_agy_metadata_tags missing {expected!r} in {tags!r}"
+            )
+    plural_tasks = format_agy_metadata_tags(
+        {"task_count": True, "artifact_count": "not-an-int", "pending_input_count": -1}
+    )
+    if plural_tasks != "":
+        failures.append(
+            f"boolean/invalid/negative counts should be ignored, got {plural_tasks!r}"
+        )
+    two_tasks = format_agy_metadata_tags({"task_count": 2, "artifact_count": 1})
+    if "[2 tasks]" not in two_tasks or "[1 artifact]" not in two_tasks:
+        failures.append(f"pluralization mismatch in {two_tasks!r}")
+
+    if format_agy_subagents(None) != "" or format_agy_subagents([]) != "":
+        failures.append("format_agy_subagents: empty/None should return ''")
+    if format_agy_subagents(["bad", {}]) != "":
+        failures.append(
+            "format_agy_subagents: entries without name/role should return ''"
+        )
+    sub_line = format_agy_subagents(
+        [
+            {"name": "w1", "role": "Researcher", "status": "running"},
+            {"name": "w2", "status": "done"},
+            {"name": "w3", "role": "Verifier", "status": "failed"},
+            {"name": "w4", "status": ""},
+        ]
+    )
+    for expected in (
+        "agents:",
+        GREEN,
+        RED,
+        "Researcher (running)",
+        "w2 (done)",
+        "Verifier (failed)",
+        "w4",
+    ):
+        if expected not in sub_line:
+            failures.append(
+                f"format_agy_subagents missing {expected!r} in {sub_line!r}"
+            )
+
+
 def check(failures):
     _check_absent_field(failures)
     _check_known_states_get_glyphs(failures)
     _check_case_insensitive_glyph_lookup(failures)
     _check_unknown_state_still_renders(failures)
     _check_non_string_input_coerces(failures)
+    _check_metadata_tags_and_subagents(failures)
 
 
 def main():

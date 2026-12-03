@@ -1,11 +1,4 @@
-"""Pace walking, project_pace, format_quota.
-
-Imports:
-  base        -- for color constants, color_high_bad
-  pace_walk   -- for transcript discovery/walking helpers
-  server_jobs -- for request_refresh (in-process cache recompute)
-  walker      -- for _walker_root_list
-"""
+"""Hourly spend cache and quota pace projections."""
 
 import json
 import os
@@ -70,11 +63,11 @@ _PACE_HOURLY_CACHE_PATH = os.path.join(
 _PACE_CACHE_MAX_ENTRIES = 8
 
 
-def _walk_pace_hourly(win_start_unix):
+def _walk_pace_hourly(win_start_unix, pool=None):
     """Hourly in-window $-burn series from window start to now.
 
     Index 0 is the first hour of the window. Window-local only -- no trailing
-    cross-week bucket (the redesign dropped it). The native claude-walker bridge
+    cross-week bucket (the redesign dropped it). The native agent-walker bridge
     is not used here because it returns scalars, not an hourly series.
     """
     roots = _walker_root_list()
@@ -86,8 +79,8 @@ def _walk_pace_hourly(win_start_unix):
     if not groups:
         return [0.0] * n_buckets
     if len(groups) <= 2:
-        return _walk_hourly_inline(groups, win_start_unix, n_buckets)
-    return _walk_hourly_parallel(groups, win_start_unix, n_buckets)
+        return _walk_hourly_inline(groups, win_start_unix, n_buckets, pool)
+    return _walk_hourly_parallel(groups, win_start_unix, n_buckets, pool)
 
 
 def _read_hourly_entries():
@@ -106,35 +99,31 @@ def _read_hourly_entries():
     return {key: entry for key, entry in entries.items() if isinstance(entry, dict)}
 
 
-def _pace_hourly_cached(win_start_unix):
-    """Serve this window's hourly series from the cache - stale included -
-    and hand recomputation to the resident server's worker pool when the
-    entry is stale or missing (stale-while-revalidate). The walk itself
-    never runs on the render path: with an SMB extra root it costs seconds,
-    the harness kills slow renders, and a killed render never reaches the
-    cache write, which freezes the statusline permanently (see
-    server_jobs.py). A missing entry returns [] - the pace field degrades to
-    the util-only cumulative delta for a render or two until the pool's
-    write lands."""
-    entry = _read_hourly_entries().get(str(int(win_start_unix)))
-    if entry is not None:
-        if _now_unix() - entry.get("computed_at_unix", 0) < _PACE_CACHE_TTL_SECONDS:
-            return entry.get("hourly", [])
-        request_refresh("pace-hourly", win_start_unix)
-        return entry.get("hourly", [])
-    request_refresh("pace-hourly", win_start_unix)
-    return []
+def _hourly_key(win_start_unix, pool):
+    start = str(int(win_start_unix))
+    return f"{start}:{pool}" if pool else start
 
 
-def refresh_pace_hourly_cache(win_start_unix):
-    """Recompute one window's hourly series and persist it for the render's
-    cached read. Runs on the resident server's worker pool
-    (server_jobs.run_refresh), never on the render path. Keeps the newest
-    _PACE_CACHE_MAX_ENTRIES
-    windows so concurrent quota windows don't evict each other."""
-    hourly = _walk_pace_hourly(win_start_unix)
+def _pace_hourly_cached(win_start_unix, pool=None):
+    """Serve stale entries while the server's worker pool refreshes them."""
+    entry = _read_hourly_entries().get(_hourly_key(win_start_unix, pool))
+    if (
+        entry is None
+        or _now_unix() - entry.get("computed_at_unix", 0) >= _PACE_CACHE_TTL_SECONDS
+    ):
+        argument = (win_start_unix, pool) if pool else win_start_unix
+        request_refresh("pace-hourly", argument)
+    return entry.get("hourly", []) if entry is not None else []
+
+
+def refresh_pace_hourly_cache(cache_key):
+    """Persist the window's hourly series from a resident-server worker."""
+    win_start_unix, pool = (
+        cache_key if isinstance(cache_key, tuple) else (cache_key, None)
+    )
+    hourly = _walk_pace_hourly(win_start_unix, pool)
     entries = _read_hourly_entries()
-    entries[str(int(win_start_unix))] = {
+    entries[_hourly_key(win_start_unix, pool)] = {
         "computed_at_unix": _now_unix(),
         "hourly": hourly,
     }
@@ -177,7 +166,7 @@ def _rate_arrow(cumulative_delta, current_rate_delta, warn_threshold):
     return f"{_delta_color(current_rate_delta, warn_threshold)}{direction}{RESET}"
 
 
-def _weekly_deltas(util, resets_at_unix, period_seconds):
+def _weekly_deltas(util, resets_at_unix, period_seconds, pool=None):
     """(cumulative_delta, current_rate_delta, warn_threshold, elapsed) for the
     weekly window, or None when there isn't enough data. Deltas are seconds vs
     reset (positive = surplus). Shared by the wk: number and the relocated needle.
@@ -193,7 +182,7 @@ def _weekly_deltas(util, resets_at_unix, period_seconds):
         return None
     warn_threshold = 0.05 * period_seconds
     win_start = resets_at_unix - period_seconds
-    hourly = _pace_hourly_cached(win_start)
+    hourly = _pace_hourly_cached(win_start, pool)
     cumulative_delta, current_rate_delta = project_delta(
         hourly, util, elapsed, remaining, period_seconds
     )
@@ -213,7 +202,9 @@ def weekly_needle(rate_limits):
     try:
         rl = rate_limits or {}
         w = rl.get("seven_day") or {}
-        deltas = _weekly_deltas(w.get("used_percentage"), w.get("resets_at"), 7 * 86400)
+        deltas = _weekly_deltas(
+            w.get("used_percentage"), w.get("resets_at"), 7 * 86400, w.get("pool")
+        )
         if deltas is None:
             return ""
         cumulative_delta, current_rate_delta, warn_threshold, elapsed = deltas
@@ -273,7 +264,7 @@ def weekly_sustainable_rate(rate_limits):
         if remaining <= 0:
             return None
         win_start = resets_at - 7 * 86400
-        hourly = _pace_hourly_cached(win_start)
+        hourly = _pace_hourly_cached(win_start, w.get("pool"))
         window_spend = sum(hourly) if hourly else 0.0
         if window_spend <= 0:
             return None
@@ -326,7 +317,7 @@ def weekly_exhaustion(rate_limits):
         resets_at = w.get("resets_at")
         if util is None or util <= _WEEKLY_EXHAUSTION_MIN_UTIL_PCT or not resets_at:
             return ""
-        deltas = _weekly_deltas(util, resets_at, 7 * 86400)
+        deltas = _weekly_deltas(util, resets_at, 7 * 86400, w.get("pool"))
         if deltas is None:
             return ""
         _cumulative, current_rate_delta, _warn_threshold, _elapsed = deltas
@@ -344,7 +335,7 @@ def weekly_exhaustion(rate_limits):
         return ""
 
 
-def _project_pace(util, resets_at_unix, period_seconds, use_trailing=False):
+def _project_pace(util, resets_at_unix, period_seconds, use_trailing=False, pool=None):
     """Returns ' <+-Hh>' (colored cumulative pace) or '' if not enough data.
 
     The current-rate arrow and on-target glyph belong to the burn-rate field
@@ -365,7 +356,7 @@ def _project_pace(util, resets_at_unix, period_seconds, use_trailing=False):
             warn_threshold = 0.05 * period_seconds
             delta = 100.0 * elapsed / util - period_seconds
             return f" {_fmt_delta(delta, warn_threshold)}"
-        deltas = _weekly_deltas(util, resets_at_unix, period_seconds)
+        deltas = _weekly_deltas(util, resets_at_unix, period_seconds, pool)
         if deltas is None:
             return ""
         cumulative_delta, _current, warn_threshold, _elapsed = deltas
@@ -392,7 +383,9 @@ def format_quota(rate_limits, show_pace=True):
             continue
         pct_part = color_high_bad(util, 75, 90)
         proj_part = (
-            _project_pace(util, w.get("resets_at"), period_seconds, use_trailing)
+            _project_pace(
+                util, w.get("resets_at"), period_seconds, use_trailing, w.get("pool")
+            )
             if show_pace
             else ""
         )

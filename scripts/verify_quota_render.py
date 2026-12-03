@@ -28,7 +28,7 @@ def _pin(hourly, elapsed_hours, period_days=7):
     now = _WIN_START + elapsed_hours * _HOUR
     real_now, real_hourly = pace._now_unix, pace._pace_hourly_cached
     pace._now_unix = lambda: now
-    pace._pace_hourly_cached = lambda _ws: hourly
+    pace._pace_hourly_cached = lambda _ws, _pool=None: hourly
     return period, real_now, real_hourly
 
 

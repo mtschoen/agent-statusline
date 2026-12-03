@@ -32,6 +32,7 @@ import contextlib
 import json
 import os
 
+from .agy import resolve_agy_model
 from .base import app_dir, safe_write, sanitize_state_key, spinner_frame, state_dir
 from .kimi import render_kimi_statusline
 from .nudge import write_ctx_state
@@ -260,7 +261,15 @@ def render_claude_request(payload, tables, clock, state_directory):
     if session_count_is_stale(cwd, now, cache_entry):
         request_refresh("session-count", tuple(tables.known_cwds()))
     session_count = count_active_sessions(cwd, cache_entry=cache_entry)
-    context_used, window_size, _current_usage = context_usage(payload)
+    agy_model = (
+        resolve_agy_model(payload, walk)
+        if payload.get("product") == "antigravity"
+        else None
+    )
+    model_id = (
+        agy_model[0] if agy_model else (payload.get("model") or {}).get("id") or ""
+    )
+    context_used, window_size, _current_usage = context_usage(payload, model_id)
     write_ctx_state(
         session_id, context_used, window_size, now, state_dir=state_directory
     )
@@ -271,6 +280,7 @@ def render_claude_request(payload, tables, clock, state_directory):
         now,
         state_directory=state_directory,
         session_count=session_count,
+        agy_model=agy_model,
     )
     write_last_render(session_id, text, state_directory)
     return text

@@ -395,20 +395,130 @@ def _check_install_claude_removes_existing_nudge(failures):
             failures.append(f"second claude run should be current, got {output!r}")
 
 
+def _check_agy_commands_cross_platform(failures):
+    from statusline_lib.agy_install import agy_install_commands, plan_agy_install
+
+    for simulated_os, expected_launcher in (("nt", "py -3"), ("posix", "python3")):
+        with patch("statusline_lib.agy_install.os.name", simulated_os):
+            _, _, _, srv_cmd, ndg_cmd = agy_install_commands(REPO)
+            if not srv_cmd.startswith(expected_launcher) or not ndg_cmd.startswith(
+                expected_launcher
+            ):
+                failures.append(f"unexpected launcher for {simulated_os}: {srv_cmd!r}")
+    # Error branches in plan_agy_install: missing script, bad settings, bad hooks.
+    code_miss, errs_miss, _, _ = plan_agy_install(
+        "/definitely/missing/repo", lambda _p: ({}, None), False
+    )
+    if code_miss != 1 or not errs_miss:
+        failures.append("plan_agy_install should fail on missing repo scripts")
+    code_set, errs_set, _, _ = plan_agy_install(
+        REPO, lambda _p: (None, "bad settings"), False
+    )
+    if code_set != 1 or errs_set != ("bad settings",):
+        failures.append("plan_agy_install should propagate settings load error")
+    calls = []
+    code_hk, errs_hk, _, _ = plan_agy_install(
+        REPO,
+        lambda _p: (
+            calls.append(1) or (({}, None) if len(calls) == 1 else (None, "bad hooks"))
+        ),
+        False,
+    )
+    if code_hk != 1 or errs_hk != ("bad hooks",):
+        failures.append("plan_agy_install should propagate hooks load error")
+
+
+def _seed_legacy_antigravity_home(home):
+    settings_path = Path(home, ".gemini", "antigravity-cli", "settings.json")
+    hooks_path = Path(home, ".gemini", "config", "hooks.json")
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    hooks_path.parent.mkdir(parents=True, exist_ok=True)
+    legacy_server = "py -3 statusline_client.py --ensure-server"
+    settings_path.write_text(
+        json.dumps(
+            {
+                "model": "Gemini 4 Carbon (High)",
+                "subagentStatusLine": {"type": "command", "command": "legacy"},
+                "hooks": {
+                    "UserPromptSubmit": [
+                        {"hooks": [{"type": "command", "command": _OLD_NUDGE}]}
+                    ],
+                    "SessionStart": [
+                        {"hooks": [{"type": "command", "command": legacy_server}]}
+                    ],
+                },
+            }
+        ),
+        encoding=_TEXT_ENCODING,
+    )
+    hooks_path.write_text(
+        json.dumps(
+            {
+                "aislop": {
+                    "PreInvocation": [
+                        {"type": "command", "command": "python3 aislop.py"}
+                    ]
+                }
+            }
+        ),
+        encoding=_TEXT_ENCODING,
+    )
+    return settings_path, hooks_path
+
+
 def _check_install_antigravity_keeps_nudge(failures):
+    _check_agy_commands_cross_platform(failures)
     with _fake_home() as home:
+        settings_path, hooks_path = _seed_legacy_antigravity_home(home)
+        dry_out = io.StringIO()
+        with contextlib.redirect_stdout(dry_out):
+            dry_code = install._install_antigravity(REPO, dry_run=True)
+        if dry_code != 0 or "agent-statusline" not in dry_out.getvalue():
+            failures.append(f"antigravity dry-run failed: {dry_out.getvalue()!r}")
         with contextlib.redirect_stdout(io.StringIO()):
             code = install._install_antigravity(REPO, dry_run=False)
-        path = Path(home, ".gemini", "antigravity-cli", "settings.json")
-        settings = load_settings(path)
-        hooks = settings.get("hooks") or {}
-        commands = [
-            hook.get("command", "")
-            for group in hooks.get("UserPromptSubmit", [])
-            for hook in group.get("hooks", [])
-        ]
-        if code != 0 or sum("wrap-nudge" in command for command in commands) != 1:
-            failures.append(f"antigravity must keep one nudge entry, got {commands!r}")
+        settings = load_settings(settings_path)
+        hooks_cfg = load_settings(hooks_path)
+        if code != 0 or "hooks" in settings or "subagentStatusLine" in settings:
+            failures.append(f"antigravity install left legacy keys: {settings!r}")
+        if "aislop" not in hooks_cfg:
+            failures.append(f"antigravity install dropped aislop group: {hooks_cfg!r}")
+        group = hooks_cfg.get("agent-statusline") or {}
+        pre_cmds = [h.get("command", "") for h in group.get("PreInvocation", [])]
+        ses_cmds = [h.get("command", "") for h in group.get("SessionStart", [])]
+        if len(pre_cmds) != 1 or "wrap_nudge.py" not in pre_cmds[0]:
+            failures.append(f"missing wrap_nudge.py in hooks.json: {pre_cmds!r}")
+        if len(ses_cmds) != 1 or "--ensure-server" not in ses_cmds[0]:
+            failures.append(f"missing ensure-server in hooks.json: {ses_cmds!r}")
+        for flag in (False, True):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = install._install_antigravity(REPO, dry_run=flag)
+            if rc != 0 or "already current" not in buf.getvalue():
+                failures.append(
+                    f"repeat run (dry_run={flag}) not current: {buf.getvalue()!r}"
+                )
+        hooks_cfg["agent-statusline"]["enabled"] = False
+        atomic_write_settings(hooks_path, hooks_cfg)
+        opt_out_buf = io.StringIO()
+        with contextlib.redirect_stdout(opt_out_buf):
+            opt_out_rc = install._install_antigravity(REPO, dry_run=False)
+        if opt_out_rc != 0 or "already current" not in opt_out_buf.getvalue():
+            failures.append(
+                f"enabled:false opt-out should stay already current: {opt_out_buf.getvalue()!r}"
+            )
+        settings["statusLine"] = {"type": "command", "command": "stale"}
+        atomic_write_settings(settings_path, settings)
+        with contextlib.redirect_stdout(io.StringIO()):
+            refresh_rc = install._install_antigravity(REPO, dry_run=False)
+        refreshed_hooks = load_settings(hooks_path)
+        if (
+            refresh_rc != 0
+            or refreshed_hooks["agent-statusline"].get("enabled") is not False
+        ):
+            failures.append(
+                f"reinstall must preserve enabled:false opt-out: {refreshed_hooks!r}"
+            )
 
 
 # ---- install.py end-to-end smoke -------------------------------------------
@@ -556,10 +666,14 @@ def _clean_windows_shell_environment(home, scratch, state_directory):
         system_root, "System32", "cmd.exe"
     )
     path_entries = []
-    launcher = shutil.which("py")
+    # cmd searches its working directory first. Supply the launcher's -3
+    # contract there so the quoting check uses the interpreter running this
+    # suite, independent of the service account's registered Store Pythons.
+    Path(scratch, "py.cmd").write_text(
+        '@if not "%1"=="-3" exit /b 2\n@"%TEST_PYTHON%" %2 %3 %4 %5 %6 %7 %8 %9\n',
+        encoding="ascii",
+    )
     for candidate in (
-        os.path.dirname(launcher) if launcher else None,
-        os.path.dirname(sys.executable),
         os.path.dirname(command_processor),
         os.path.join(system_root, "System32"),
         system_root,
@@ -587,6 +701,7 @@ def _clean_windows_shell_environment(home, scratch, state_directory):
         TEMP=temp_directory,
         TMP=temp_directory,
         TMPDIR=temp_directory,
+        TEST_PYTHON=sys.executable,
         ANTIGRAVITY_STATE_DIR=state_directory,
         STATUSLINE_SPAWN_LOCK_STALE_SECONDS="3600",
         GIT_CONFIG_NOSYSTEM="1",

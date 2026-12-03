@@ -60,7 +60,7 @@ def _pin_pace(tmp, now, spawn, cache_payload=None):
     pace._now_unix = lambda: now
     pace.request_refresh = spawn
 
-    def inline_walk_forbidden(_win_start):
+    def inline_walk_forbidden(_win_start, _pool=None):
         raise AssertionError("render path walked transcripts inline")
 
     pace._walk_pace_hourly = inline_walk_forbidden
@@ -151,7 +151,7 @@ def _check_pace_refresh_writes_cache(failures):
         saved = (pace._PACE_HOURLY_CACHE_PATH, pace._now_unix, pace._walk_pace_hourly)
         pace._PACE_HOURLY_CACHE_PATH = cache_path
         pace._now_unix = lambda: _NOW
-        pace._walk_pace_hourly = lambda _ws: [5.0, 6.0]
+        pace._walk_pace_hourly = lambda _ws, _pool=None: [5.0, 6.0]
         try:
             returned = pace.refresh_pace_hourly_cache(_WIN_START)
             spawn = _SpawnRecorder()
@@ -185,7 +185,7 @@ def _check_pace_refresh_write_error_suppressed(failures):
     with tempfile.TemporaryDirectory() as tmp:
         pace._PACE_HOURLY_CACHE_PATH = os.path.join(tmp, "missing-dir", "cache.json")
         pace._now_unix = lambda: _NOW
-        pace._walk_pace_hourly = lambda _ws: [7.0]
+        pace._walk_pace_hourly = lambda _ws, _pool=None: [7.0]
         try:
             returned = pace.refresh_pace_hourly_cache(_WIN_START)
         finally:

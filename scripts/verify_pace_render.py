@@ -28,7 +28,7 @@ def _pin(now, hourly):
     real_now = pace._now_unix
     real_cached = pace._pace_hourly_cached
     pace._now_unix = lambda: now
-    pace._pace_hourly_cached = lambda _ws: hourly
+    pace._pace_hourly_cached = lambda _ws, _pool=None: hourly
     return real_now, real_cached
 
 

@@ -40,7 +40,7 @@ def _with_spend(window_to_total, fn, weekly_hourly=None):
     burnrate._window_spend_cached = lambda ws: window_to_total.get(int(ws), 0.0)
     burnrate._now_unix = lambda: _NOW
     pace._now_unix = lambda: _NOW
-    pace._pace_hourly_cached = lambda ws: list(weekly_hourly or [])
+    pace._pace_hourly_cached = lambda ws, _pool=None: list(weekly_hourly or [])
     try:
         return fn()
     finally:

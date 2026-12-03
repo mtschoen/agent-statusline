@@ -415,6 +415,7 @@ def _check_format_model_badge_non_string_display_name(failures):
 
 
 def main():
+    os.environ.pop("AGY_CLI_AUTO_COMPACT_OVERRIDE", None)
     failures = []
 
     _check_ctx_window_for_model(failures)

@@ -11,34 +11,38 @@ import shutil
 from .base import _json_loads, app_dir
 from .process_safe import ProcessTimeout, run_captured
 
-_WALKER_BIN_ENV = "CLAUDE_WALKER_BIN"
+_WALKER_BIN_ENV = "AGENT_WALKER_BIN"
 
 
 def _find_walker_binary():
     """Locate the optional native walker. Returns absolute path or None.
 
-    Search order: $CLAUDE_WALKER_BIN, the canonical claude-walker C++ build
-    location under $HOME, then PATH (in case the user installed it elsewhere).
+    Search order: $AGENT_WALKER_BIN, the canonical agent-walker C++ build
+    locations under $HOME, then PATH (in case the user installed it elsewhere).
     """
     override = os.environ.get(_WALKER_BIN_ENV)
     if override and os.path.isfile(override):
         return override
     home = os.path.expanduser("~")
-    for relative in (
-        # MSVC multi-config (default on Windows)
-        os.path.join("claude-walker", "cpp", "build", "Release", "walker.exe"),
-        # Ninja/MinGW single-config on Windows
-        os.path.join("claude-walker", "cpp", "build", "walker.exe"),
-        # Single-config on Linux/macOS
-        os.path.join("claude-walker", "cpp", "build", "walker"),
+    for prefix in (
+        os.path.join("schoen-lab", "satellites", "agent-walker"),
+        "agent-walker",
     ):
-        path = os.path.join(home, relative)
-        if os.path.isfile(path):
-            return path
-    # Canonical install name (`claude-walker`) takes precedence over the
+        for relative in (
+            # MSVC multi-config (default on Windows)
+            os.path.join(prefix, "cpp", "build", "Release", "walker.exe"),
+            # Ninja/MinGW single-config on Windows
+            os.path.join(prefix, "cpp", "build", "walker.exe"),
+            # Single-config on Linux/macOS
+            os.path.join(prefix, "cpp", "build", "walker"),
+        ):
+            path = os.path.join(home, relative)
+            if os.path.isfile(path):
+                return path
+    # Canonical install name (`agent-walker`) takes precedence over the
     # legacy `walker` lookup so a system-installed binary wins over an old
     # checkout that happens to be on PATH.
-    for name in ("claude-walker.exe", "claude-walker", "walker.exe", "walker"):
+    for name in ("agent-walker.exe", "agent-walker", "walker.exe", "walker"):
         which = shutil.which(name)
         if which:
             return which
@@ -106,7 +110,7 @@ def _walker_root_list():
 
 
 def _walker_subcommand(subcommand, *args, timeout=2):
-    """Invoke a claude-walker subcommand. Return parsed JSON or None on any error."""
+    """Invoke an agent-walker subcommand. Return parsed JSON or None on any error."""
     bin_path = _find_walker_binary()
     if not bin_path:
         return None

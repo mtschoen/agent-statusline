@@ -1,13 +1,14 @@
 """Verify _find_walker_binary in statusline_lib/walker.py.
 
-Covers all discovery paths: CLAUDE_WALKER_BIN override (hit and miss),
-home-directory candidates, shutil.which fallback across all four name
-variants, and the not-found (None) return.
+Covers all discovery paths: AGENT_WALKER_BIN override (hit and miss),
+home-directory candidates (schoen-lab satellite and standalone), shutil.which
+fallback across all four name variants, and the not-found (None) return.
 
 Run from anywhere; imports from agent-statusline by path.
 """
 
 import os
+import shutil
 import sys
 import tempfile
 
@@ -50,38 +51,38 @@ def _check_env_override_not_a_file(failures):
         restore_walker_state(state)
 
 
-def _check_home_candidate(failures):
-    state = save_walker_state()
-    original_expanduser = walker_module.os.path.expanduser
-    try:
-        os.environ.pop(walker_module._WALKER_BIN_ENV, None)
-        fake_home = tempfile.mkdtemp()
+def _check_home_candidates(failures):
+    for prefix_parts in (
+        ("schoen-lab", "satellites", "agent-walker"),
+        ("agent-walker",),
+    ):
+        state = save_walker_state()
+        original_expanduser = walker_module.os.path.expanduser
         try:
-            build_dir = os.path.join(
-                fake_home, "claude-walker", "cpp", "build", "Release"
-            )
-            os.makedirs(build_dir, exist_ok=True)
-            fake_bin = os.path.join(build_dir, "walker.exe")
-            with open(fake_bin, "w") as fh:
-                fh.write("")
-
-            def fake_expanduser(path):
-                if path == "~":
-                    return fake_home
-                return original_expanduser(path)
-
-            walker_module.os.path.expanduser = fake_expanduser
-            result = _find_walker_binary()
-            if result != fake_bin:
-                failures.append(
-                    f"home candidate (Release/walker.exe): expected {fake_bin!r}, got {result!r}"
+            os.environ.pop(walker_module._WALKER_BIN_ENV, None)
+            fake_home = tempfile.mkdtemp()
+            try:
+                build_dir = os.path.join(
+                    fake_home, *prefix_parts, "cpp", "build", "Release"
                 )
-        finally:
-            import shutil as _shutil
+                os.makedirs(build_dir, exist_ok=True)
+                fake_bin = os.path.join(build_dir, "walker.exe")
+                with open(fake_bin, "w", encoding="utf-8") as fh:
+                    fh.write("")
 
-            _shutil.rmtree(fake_home, ignore_errors=True)
-    finally:
-        restore_walker_state(state)
+                def fake_expanduser(path, _home=fake_home, _orig=original_expanduser):
+                    return _home if path == "~" else _orig(path)
+
+                walker_module.os.path.expanduser = fake_expanduser
+                result = _find_walker_binary()
+                if result != fake_bin:
+                    failures.append(
+                        f"home candidate {prefix_parts}: expected {fake_bin!r}, got {result!r}"
+                    )
+            finally:
+                shutil.rmtree(fake_home, ignore_errors=True)
+        finally:
+            restore_walker_state(state)
 
 
 def _check_which_fallback_second_name(failures):
@@ -93,19 +94,19 @@ def _check_which_fallback_second_name(failures):
 
         def fake_which(name):
             found_names.append(name)
-            if name == "claude-walker":
-                return "/usr/local/bin/claude-walker"
+            if name == "agent-walker":
+                return "/usr/local/bin/agent-walker"
             return None
 
         walker_module.shutil.which = fake_which
         result = _find_walker_binary()
-        if result != "/usr/local/bin/claude-walker":
+        if result != "/usr/local/bin/agent-walker":
             failures.append(
-                f"which 'claude-walker': expected '/usr/local/bin/claude-walker', got {result!r}"
+                f"which 'agent-walker': expected '/usr/local/bin/agent-walker', got {result!r}"
             )
-        if "claude-walker.exe" not in found_names:
+        if "agent-walker.exe" not in found_names:
             failures.append(
-                "which fallback: 'claude-walker.exe' should have been tried before 'claude-walker'"
+                "which fallback: 'agent-walker.exe' should have been tried before 'agent-walker'"
             )
     finally:
         restore_walker_state(state)
@@ -130,7 +131,7 @@ def _check_which_all_four_names(failures):
             failures.append(
                 f"which 'walker': expected '/usr/bin/walker', got {result!r}"
             )
-        expected = ["claude-walker.exe", "claude-walker", "walker.exe", "walker"]
+        expected = ["agent-walker.exe", "agent-walker", "walker.exe", "walker"]
         if found_names != expected:
             failures.append(
                 f"which loop order: expected {expected!r}, got {found_names!r}"
@@ -156,7 +157,7 @@ def main():
     failures = []
     _check_env_override_found(failures)
     _check_env_override_not_a_file(failures)
-    _check_home_candidate(failures)
+    _check_home_candidates(failures)
     _check_which_fallback_second_name(failures)
     _check_which_all_four_names(failures)
     _check_not_found_returns_none(failures)
@@ -166,7 +167,7 @@ def main():
             print(f"FAIL: {failure}")
         sys.exit(1)
     print(
-        "OK: _find_walker_binary correctly handles env override, home candidates, "
+        "OK: _find_walker_binary correctly handles AGENT_WALKER_BIN, home candidates, "
         "shutil.which fallback (all four names), and not-found"
     )
 

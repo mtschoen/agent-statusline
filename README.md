@@ -56,7 +56,7 @@ user entries at all, e.g. a piped/headless session), and the session title.
 The spinner advances on every render, so a frozen glyph means the statusline
 subprocess has stopped being invoked. An orange `LOCAL` tag appears before the
 hostname when `CLAUDE_LOCAL_MODE=1` is set or `~/.claude/.local-mode` exists.
-Multi-session detection enumerates supported `claude`, `qwen`, and `kimi`
+Multi-session detection enumerates supported `claude`, `qwen`, `kimi`, and `agy`
 runtime processes whose cwd matches,
 excluding `-p` headless subagents plus anything that fails a process-tree
 test: descendants of another agent runtime (helpers, update checks,
@@ -73,8 +73,11 @@ always shown.
 **Line 2** - pipe-separated metrics with no inline labels (colors carry the
 identity); fields are omitted when their data isn't available:
 
-- **Model** - the active model family as a colored badge, e.g. `opus4.8[1m]`
-  (magenta Opus, cyan Sonnet, blue Haiku, green Fable, yellow Gemini Flash, magenta Gemini Pro, bright green Gemini fallback, bright cyan Qwen Coder, bright blue Qwen fallback). An unrecognized family
+- **Model** - the active model family as a colored badge, e.g. `opus4.8[1m]` or
+  `gemini4-carbon (High)` (magenta Opus, cyan Sonnet, blue Haiku, green Fable,
+  orchid/violet/cyan/yellow Gemini 4 `carbon`/`neon`/`argon`/`hydrogen`, sky-blue
+  Antigravity `orchestrator-*`, yellow Gemini Flash, magenta Gemini Pro, bright
+  green Gemini fallback, bright cyan Qwen Coder, bright blue Qwen fallback). An unrecognized family
   falls back to the payload's human-readable name (e.g. `Fable 5`), or the raw
   id sans `claude-` prefix when none is given - a mauve `?` only when there's
   nothing else to show. The version is included when the id carries one, and
@@ -200,6 +203,7 @@ identity); fields are omitted when their data isn't available:
   payload carries no `rate_limits` (enterprise and API-billed accounts, and the
   Kimi/Qwen shims): the pool is subscription-scoped, so on those sessions the
   dashboard's figure describes a different account than the one being billed.
+  Antigravity never displays this Anthropic pool.
   **The host has no default and must be configured** --
   `STATUSLINE_FABLE_QUOTA_HOST=<host[:port]>`, port 8001 if omitted. Unset means
   the field is off and no request is made. This is deliberate: a baked-in
@@ -737,7 +741,9 @@ On the main statusline, line 3 carries a `teammates: <icon> name badge $cost,
 ...` summary either way (read from `~/.claude/teams/<name>/config.json` and
 each teammate's transcript by `statusline_lib/teams.py`).
 
-Antigravity shares the settings merge and keeps `subagentStatusLine`.
+Antigravity CLI has no `subagentStatusLine` panel; its payload's `subagents`
+list (`{name, role, status}`) renders inline on line 3 as `agents: <glyph> role
+(status), ...`.
 
 The status icon is colored (green ✓ complete, red ✗ failed, yellow ●
 running, mauve ○ queued); a row whose engine status is `waiting` or `idle`
@@ -813,6 +819,9 @@ next restart. For *live* changes, every `STATUSLINE_*` setting can also be set i
 `~/.claude/.statusline-prefs.json`, which the status line reads fresh on every
 render. Resolution order is **prefs file > `settings.json` env > built-in
 default**.
+
+Antigravity reads its own `~/.gemini/antigravity-cli/.statusline-prefs.json`
+instead of the Claude Code prefs file.
 
 Manage the prefs file with `statusline_ctl.py` rather than editing it by hand:
 
@@ -912,12 +921,11 @@ at the 0.1x cache-read rate, and an idle gap past the cache TTL re-writes it
 all at the 2x write rate - a fresh session's one-time prefix write pays for
 itself within a few turns (arithmetic in `statusline_lib/nudge.py`). Add that
 model recall degrades as the window fills, and long sessions are worth wrapping
-even without a pricing cliff. This repo ships an optional
-[`UserPromptSubmit` hook](https://code.claude.com/docs/en/hooks) that injects a
-**one-shot**, gentle signal to the agent to chain through the wrap skill with a
-handoff at the next natural stopping point - the first time a session crosses
-**250K**. The message carries the live occupancy so the agent can act on it
-concretely.
+even without a pricing cliff. This repo ships an optional hook (`wrap_nudge.py`) that injects a gentle signal
+to the agent to chain through the wrap skill with a handoff at the next natural
+stopping point when a session crosses **250K** tokens, plus one follow-up
+escalation if it keeps running past **300K**. The message carries the live
+occupancy so the agent can act on it concretely.
 
 It does **not** interrupt in-progress work. Once the current ask or plan task
 reaches a natural stopping point, the agent runs the wrap skill in chain mode,
@@ -925,24 +933,42 @@ continuing in a fresh background session. Work that genuinely needs to keep
 going long keeps going: there is no hard ceiling. The agent skips the signal if
 a wrap or chain already happened or the owner declined that session.
 
-**How it works.** A `UserPromptSubmit` hook's payload can't see context-window
-occupancy, but the statusline's payload can. So `statusline_lib/server_render.py`
-writes the live occupancy to a per-session file under `~/.claude/state/` on each
-render (via `write_ctx_state`), and the
-`wrap_nudge.py` hook reads that file (no transcript walk) when you submit a
-prompt. A per-session marker file makes it fire at most once. Both files are
-keyed by session id, so concurrent sessions never cross signals.
+**How it works.** On every statusline render, `statusline_lib/server_render.py`
+writes live occupancy and a render timestamp (`ctx_used`, `window_size`, `ts`)
+to a per-session file under `state_dir()` (`~/.claude/state/` or
+`~/.gemini/antigravity-cli/state/`) via `write_ctx_state`. When `wrap_nudge.py`
+runs on a Claude-compatible `UserPromptSubmit` hook, it reads that state file.
+On Antigravity CLI `PreInvocation`, it also reads the newest `PLANNER_RESPONSE`
+near the tail of `transcriptPath` (bounded backward tail read, not a
+full-transcript scan) so headless runs and rapid multi-step turns still see
+live prompt occupancy, and compares the render `ts` against the planner
+record's `created_at` so whichever usable sample is newer wins (including after
+compaction drops occupancy). A per-session stage marker file
+(`wrap-nudge-<session>`) records `"250k"` then `"300k"`, so each stage fires at
+most once per session, and concurrent sessions never cross signals.
 
+**Antigravity CLI registration (generated by the installer).**
 `install.sh --platform antigravity` / `install.bat --platform antigravity`
-register the hook alongside the two statuslines in
-`~/.gemini/antigravity-cli/settings.json`, preserving every other hook already
-in `settings.json`. `--platform claude` does not register `wrap_nudge.py` and
-removes any existing `wrap_nudge.py` entry from Claude Code's `settings.json`
-(the `wrap` mod owns the Claude Code nudge). The registered command wraps the
-script so it can never exit 2 (the one code that would BLOCK prompt
-submission): stderr is appended to `wrap_nudge_hook.log` and the exit code is
-forced to 0, so a broken hook degrades to a log line, never a wedged prompt.
-The equivalent manual entry on macOS / Linux is:
+configure `statusLine` in `~/.gemini/antigravity-cli/settings.json` and merge
+the `"agent-statusline"` `SessionStart`
+(`statusline_client.py --ensure-server --statusline-platform antigravity`) and
+`PreInvocation` (`wrap_nudge.py --statusline-platform antigravity`) entries
+into `~/.gemini/config/hooks.json`, preserving every other hook group and any
+existing `"enabled"` opt-out on `"agent-statusline"`. Because Antigravity CLI
+executes hook commands via `sh -c` on Unix and `cmd /c` on Windows and parses
+hook stdout as JSON, the generated entries invoke Python directly (`python3` on
+POSIX, `py -3` on Windows) with no shell stderr redirection or `|| true` /
+`; exit 0` suffix. Error handling happens inside Python: `wrap_nudge.py` logs
+unhandled exceptions to `wrap_nudge_hook.log` under `app_dir()`, emits `{}` on
+stdout (including below the Python 3.9 floor), and exits 0.
+
+**Claude Code and manual `UserPromptSubmit` registration.** `--platform claude`
+does not register `wrap_nudge.py` and removes any existing `wrap_nudge.py`
+entry from Claude Code's `settings.json` (the `wrap` mod owns the Claude Code
+nudge). If you wire `wrap_nudge.py` manually into a Claude-compatible
+`UserPromptSubmit` hook, wrap stderr redirection and force exit 0 in the shell
+command so a broken interpreter launch can never exit 2 (which would block
+prompt submission):
 
 ```json
 {
@@ -954,8 +980,8 @@ The equivalent manual entry on macOS / Linux is:
 }
 ```
 
-On Windows, hooks run via PowerShell (not cmd), so the command uses
-PowerShell-compatible syntax: `py -3 "...\wrap_nudge.py"
+On Windows, Claude-compatible `UserPromptSubmit` hooks run via PowerShell (not
+cmd), so a manual command uses PowerShell syntax: `py -3 "...\wrap_nudge.py"
 2>>"$HOME\.claude\wrap_nudge_hook.log"; exit 0`.
 
 Set `CLAUDE_STATE_DIR` to relocate the state and marker files (the test suite

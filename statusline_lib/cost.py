@@ -24,6 +24,7 @@ import os
 import re
 from datetime import datetime
 
+from .agy_transcript import is_agy_user_prompt, normalize_agy_assistant_entry
 from .cost_walk import _walk_one_transcript, new_walk_accumulator, summarize_walk
 from .cost_walk import fold_transcript_lines as fold_transcript_lines
 
@@ -65,6 +66,15 @@ _VERSION_PRICES = (
     (re.compile(r"sonnet-5(?:-|\[|$)"), 2.0, 10.0, CACHE_READ_MULT),
     (_HAIKU_5_5_RE, 0.10, 0.50, CACHE_READ_MULT),
     (re.compile(r"haiku-3-5|3-5-haiku"), 0.8, 4.0, CACHE_READ_MULT),
+    (re.compile(r"carbon"), 8.0, 40.0, CACHE_READ_MULT),
+    (
+        re.compile(r"neon|orchestrator|gemini[\s-]*(?:\d+(?:\.\d+)?[\s-]*)?pro"),
+        3.0,
+        15.0,
+        CACHE_READ_MULT,
+    ),
+    (re.compile(r"argon"), 2.0, 10.0, CACHE_READ_MULT),
+    (re.compile(r"hydrogen|flash"), 0.50, 2.50, CACHE_READ_MULT),
 )
 
 _WEB_SEARCH_COST_USD = 0.01
@@ -220,6 +230,8 @@ def _cost_for_turn(usage, model_id):
 def _accumulate_assistant_turn(entry, acc, seen_ids):
     """Fold one transcript line into the running totals `acc`. No-op for
     non-assistant turns and for duplicate message ids."""
+    if entry.get("type") == "PLANNER_RESPONSE":
+        entry = normalize_agy_assistant_entry(entry)
     msg = entry.get("message") or {}
     if msg.get("role") != "assistant":
         return
@@ -254,22 +266,10 @@ def _accumulate_assistant_turn(entry, acc, seen_ids):
     acc["output_cost"] += o * out_rate / 1_000_000.0
     # TTL eviction: parent-only non-first turn with a substantial rewrite
     # (w >= TTL_MIN_WRITE_TOKENS) AND an idle gap since the prior turn exceeding
-    # the TTL the prior turn's cache was written with. The gap-vs-written-TTL
-    # comparison alone is the proof: a gap longer than the written lifetime
-    # guarantees THIS session's own cache expired, so any substantial write
-    # right after it is TTL-caused waste, independent of the read count.
-    # Deliberately carries no read-based condition - two were tried and
-    # rejected. A strict r==0 check is masked by a shared system-prompt prefix:
-    # when several sessions sharing that prefix resume after one idle gap, only
-    # the first-resumed sibling re-warms it from scratch (r==0); the rest read
-    # the now-warm prefix while still rewriting everything else (observed
-    # 2026-07-11: three sessions resumed after 8.6h idle all carried an
-    # identical r=24299 with w=202k-362k full rewrites, and only the fourth,
-    # r=0 session raised the warning). A read:write ratio fixes that but breaks
-    # on small sessions, where that same fixed ~24k shared-prefix read dwarfs a
-    # modest rewrite and pushes the ratio back over any reasonable cutoff. The
-    # write floor alone is what keeps a warm double-resume (large read, tiny
-    # incidental write) and other trivial writes from tripping the gate.
+    # the TTL the prior turn's cache was written with. Deliberately carries no
+    # read-based condition: shared system-prompt prefixes mask r==0 across
+    # sibling sessions, and fixed prefix reads distort read:write ratios on
+    # small sessions. The write floor keeps trivial writes from tripping the gate.
     cur_ts = _parse_ts(entry.get("timestamp"))
     prev_ts = acc.get("last_turn_ts")
     prev_ttl = acc.get("last_turn_ttl_seconds") or TTL_1H_SECONDS
@@ -330,6 +330,9 @@ def _accumulate_user_prompt(entry, acc):
     """
     if not acc.get("track_user_prompts"):
         return
+    if is_agy_user_prompt(entry):
+        acc["user_prompts"] += 1
+        return
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
         return
     content = (entry.get("message") or {}).get("content")
@@ -350,6 +353,7 @@ def walk_transcript(path, include_subagents=False):
       cost                                               -- $, derived (parent + subagents)
       parent_cost, subagent_cost                         -- $ split (subagent_cost 0 unless include_subagents)
       last_model_id                                      -- model on most recent assistant turn
+      selected_model, selected_model_from                -- latest Antigravity model switch
       last_input, last_cache_create, last_cache_read     -- usage of most recent turn
                                                             (used to derive ctx_used at "now")
       user_prompts                                       -- typed-prompt count, parent only

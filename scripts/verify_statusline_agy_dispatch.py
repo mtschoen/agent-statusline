@@ -1,35 +1,15 @@
-"""Entry-level regression tests for the agy-specific dispatch inside
-statusline_lib/render_claude.py's render_claude_statusline()/_render_line2
--- the cross-field interactions unit tests on statusline_lib.agy alone
-cannot exercise.
+"""Verify Antigravity-specific dispatch through the shared Claude renderer."""
 
-Calls render_claude_statusline directly with a synthetic payload and walk.
-statusline.py is a thin resident-server client wrapper that renders nothing
-itself, and the resident server reaches this exact function the same way.
-
-Covers the reviewer's reproduction of the cache-truthfulness Critical: the
-per-turn cache fallback (statusline_lib.agy.format_agy_cache) must fire ONLY
-for agy-identified payloads (`product == "antigravity"`), never as a generic
-"the transcript walk found nothing" fallback -- a Claude Code payload with an
-unreadable transcript_path must render no cache field at all (the pre-existing
-honest "no data" signal), not a plausible-looking per-turn number in the
-session-cumulative field's usual visual form. Also covers the quota
-per-horizon selection rule end-to-end, since format_agy_quota's own unit tests
-(scripts/verify_agy_quota.py) can't prove statusline.py actually wires the raw
-`quota` payload block through unmodified.
-
-Run from anywhere; imports from agent-statusline by path.
-"""
-
+import json
 import os
+import re
 import sys
 import time
+from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# The scripts directory, so the shared fixture helper is importable, and the
-# home redirection it installs before the first statusline_lib import.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _render_fixture_helpers import isolate_home
 
 _HOME = isolate_home("verify-agy-dispatch-")
@@ -39,24 +19,17 @@ from statusline_lib.render_claude import render_claude_statusline, transcript_pa
 
 
 def _run_main(payload):
-    """Render `payload` (a dict) through render_claude_statusline directly.
-    Returns (rendered_text, exception_or_None)."""
-    real_columns = os.environ.get("COLUMNS")
-    os.environ.pop("COLUMNS", None)  # deterministic: no host-terminal width leaks in
-    try:
-        walk = walk_transcript(transcript_path_for(payload), include_subagents=True)
-        cwd = (payload.get("workspace") or {}).get("current_dir") or ""
-        return render_claude_statusline(payload, cwd, walk, time.time()), None
-    except Exception as exc:
-        return "", exc
-    finally:
-        if real_columns is None:
-            os.environ.pop("COLUMNS", None)
-        else:
-            os.environ["COLUMNS"] = real_columns
+    with patch.dict(os.environ, COLUMNS=""):
+        try:
+            walk = walk_transcript(transcript_path_for(payload), include_subagents=True)
+            cwd = (payload.get("workspace") or {}).get("current_dir") or ""
+            return render_claude_statusline(payload, cwd, walk, time.time()), None
+        except Exception as exc:
+            return "", exc
 
 
-_UNREADABLE_TRANSCRIPT = "C:/does/not/exist/nowhere.jsonl"
+_UNREADABLE_TRANSCRIPT = os.path.join(_HOME, "missing.jsonl")
+_TEXT_ENCODING = "utf-8"
 
 _CLAUDE_CURRENT_USAGE = {
     "input_tokens": 4917,
@@ -117,80 +90,327 @@ def _agy_payload(**overrides):
 
 
 def _check_claude_payload_broken_walk_renders_no_cache_field(failures):
-    # Critical reproduction: a Claude Code payload whose transcript walk finds
-    # nothing must render NO cache field at all, not the agy per-turn
-    # fallback's plausible-looking numbers.
     out, exc = _run_main(_claude_payload())
-    if exc is not None:
-        failures.append(f"Claude payload with broken walk must not crash, got {exc!r}")
-    if "turn" in out:
-        failures.append(
-            f"Claude payload must never render the agy 'turn' cache marker, got {out!r}"
-        )
-    if "hit" in out:
-        failures.append(
-            f"Claude payload with a broken transcript walk must render no cache "
-            f"field at all (honest 'no data'), got {out!r}"
-        )
+    if exc or "turn" in out or "hit" in out:
+        failures.append(f"Claude broken walk must omit cache: {out!r}, {exc!r}")
 
 
 def _check_agy_payload_renders_turn_marked_cache(failures):
-    out, exc = _run_main(_agy_payload())
-    if exc is not None:
-        failures.append(f"agy payload must not crash, got {exc!r}")
-    if "turn" not in out:
-        failures.append(
-            f"agy payload should render the per-turn cache fallback with its "
-            f"'turn' marker, got {out!r}"
-        )
-    if "hit" not in out:
-        failures.append(
-            f"agy payload's per-turn cache field should show hit%, got {out!r}"
-        )
+    folder = Path(_HOME) / ".gemini" / "antigravity-cli"
+    folder.mkdir(parents=True, exist_ok=True)
+    cached_at = 1_900_000_000
+    (folder / ".statusline-fable-quota-cache.json").write_text(
+        json.dumps({"cached_at_unix": cached_at, "used_percentage": 25}),
+        encoding=_TEXT_ENCODING,
+    )
+    with (
+        patch.dict(
+            os.environ,
+            STATUSLINE_PLATFORM="antigravity",
+            STATUSLINE_COMPACT="never",
+            STATUSLINE_FABLE_QUOTA="on",
+            STATUSLINE_FABLE_QUOTA_HOST="quota.example",
+        ),
+        patch("statusline_lib.fable_quota._now_unix", return_value=cached_at),
+    ):
+        for rate_limits in (None, _claude_payload()["rate_limits"]):
+            out, exc = _run_main(_agy_payload(rate_limits=rate_limits))
+            if exc or "turn" not in out or "hit" not in out or "fable:" in out:
+                failures.append(
+                    f"Antigravity must show turn cache and hit%, but no Fable quota "
+                    f"with rate_limits={rate_limits!r}: {out!r}, {exc!r}"
+                )
 
 
 def _check_agy_quota_never_hides_hottest_5h_window(failures):
-    # End-to-end version of the reviewer's exact hiding scenario: gemini-5h is
-    # the hottest 5h window (95%) but 3p-weekly is the hottest weekly window
-    # (96%) -- neither must be hidden behind the other family's pairing.
     quota = {
-        "gemini-5h": {
-            "remaining_fraction": 0.05,
-            "reset_time": "2099-01-01T00:00:00Z",
-            "reset_in_seconds": 999_999_999,
-        },
-        "gemini-weekly": {
-            "remaining_fraction": 0.9,
-            "reset_time": "2099-01-01T00:00:00Z",
-            "reset_in_seconds": 999_999_999,
-        },
-        "3p-5h": {
-            "remaining_fraction": 0.95,
-            "reset_time": "2099-01-01T00:00:00Z",
-            "reset_in_seconds": 999_999_999,
-        },
-        "3p-weekly": {
-            "remaining_fraction": 0.04,
-            "reset_time": "2099-01-01T00:00:00Z",
-            "reset_in_seconds": 999_999_999,
-        },
+        key: {"remaining_fraction": fraction, "reset_time": "2099-01-01T00:00:00Z"}
+        for key, fraction in (
+            ("gemini-5h", 0.05),
+            ("gemini-weekly", 0.9),
+            ("3p-5h", 0.95),
+            ("3p-weekly", 0.04),
+        )
     }
     out, exc = _run_main(_agy_payload(quota=quota))
-    if exc is not None:
-        failures.append(f"agy quota payload must not crash, got {exc!r}")
-    if "5h: " not in out:
-        failures.append(f"expected a 5h: quota slot in the render, got {out!r}")
-    five_hour_part = out.split("5h: ", 1)[-1].split("wk:")[0]
-    if "95" not in five_hour_part:
+    before, marker, after = out.partition("5h: ")
+    five_hour, weekly_marker, weekly = after.partition("wk:")
+    if exc or not (marker and weekly_marker and "95%" in five_hour and "96%" in weekly):
         failures.append(
-            f"5h slot must show gemini-5h's 95% (the hottest 5h window), got {out!r}"
+            f"expected 95% Gemini and 96% 3p: {before}{marker}{after}, {exc!r}"
         )
+
+
+def _seed_agy_live_transcript(sid):
+    from datetime import datetime, timezone
+
+    real_dir = os.path.join(
+        _HOME, ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs"
+    )
+    os.makedirs(real_dir, exist_ok=True)
+    real_transcript = os.path.join(real_dir, "transcript.jsonl")
+    broken_transcript = os.path.join(
+        _HOME,
+        ".gemini",
+        "antigravity",
+        "brain",
+        sid,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+    )
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    beacon_text = (
+        '<progress-beacon>{"kind": "begin", "eta_seconds": 300,'
+        ' "summary": "building agy qol"}</progress-beacon>'
+    )
+    entries = [
+        {
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "created_at": now_iso,
+            "content": "hello agy",
+        },
+        {
+            "step_index": 1,
+            "source": "SYSTEM",
+            "type": "USER_INPUT",
+            "created_at": now_iso,
+            "content": "ignored",
+        },
+        {
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "created_at": now_iso,
+            "model": "gemini-4-carbon-high",
+            "input_tokens": 4_000,
+            "cache_read_tokens": 250_000,
+            "output_tokens": 800,
+            "content": beacon_text,
+        },
+    ]
+    with open(real_transcript, "w", encoding=_TEXT_ENCODING) as handle:
+        handle.write("123\n")
+        for item in entries:
+            handle.write(json.dumps(item) + "\n")
+        handle.write('"PLANNER_RESPONSE"\n')
+        handle.write("PLANNER_RESPONSE {not-json\n")
+        handle.write(json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 0}) + "\n")
+        handle.write(json.dumps({"type": "GENERIC", "content": "trailing"}) + "\n")
+    return real_transcript, broken_transcript
+
+
+def _check_agy_transcript_helpers(failures, sid, real_transcript, broken_transcript):
+    from statusline_lib.agy_transcript import (
+        entry_timestamp_seconds,
+        is_agy_user_prompt,
+        read_tail_ctx_used,
+        resolve_agy_transcript_path,
+    )
+    from statusline_lib.beacon_anchors import latest_beacon_payload_from_state
+
+    if resolve_agy_transcript_path(real_transcript, "") != real_transcript:
+        failures.append("resolve_agy_transcript_path missed existing path")
+    if resolve_agy_transcript_path(broken_transcript, "") != real_transcript:
+        failures.append("resolve_agy_transcript_path missed -cli repair")
+    if resolve_agy_transcript_path(None, "") is not None:
+        failures.append("resolve_agy_transcript_path(None, '') must be None")
+    if resolve_agy_transcript_path("/no/such/path", "") is not None:
+        failures.append("resolve_agy_transcript_path(/no/such/path) must be None")
+    if read_tail_ctx_used(broken_transcript, sid, tail_bytes=512) != 254_000:
+        failures.append("read_tail_ctx_used should read 254,000 across tail seek")
+    if (
+        read_tail_ctx_used(broken_transcript, sid, tail_bytes=32, max_bytes=32)
+        is not None
+    ):
+        failures.append("read_tail_ctx_used with max_bytes=32 must return None")
+    empty_tx = os.path.join(os.path.dirname(real_transcript), "zero-only.jsonl")
+    with open(empty_tx, "w", encoding=_TEXT_ENCODING) as handle:
+        handle.write('{"type": "PLANNER_RESPONSE", "input_tokens": 0}\n')
+    if read_tail_ctx_used(empty_tx, "") is not None:
+        failures.append("zero-token transcript reaching byte 0 must return None")
+    with patch(
+        "statusline_lib.agy_transcript.os.path.getsize", side_effect=OSError("x")
+    ):
+        if read_tail_ctx_used(real_transcript, sid) is not None:
+            failures.append("read_tail_ctx_used must return None on OSError")
+    if read_tail_ctx_used("/no/such/path", "missing-sid") is not None:
+        failures.append("read_tail_ctx_used must return None when missing")
+    if is_agy_user_prompt({"type": "OTHER"}) or is_agy_user_prompt(
+        {"type": "USER_INPUT", "source": "SYSTEM", "content": "x"}
+    ):
+        failures.append("is_agy_user_prompt accepted non-user entry")
+    if entry_timestamp_seconds({}) or entry_timestamp_seconds({"created_at": "bad"}):
+        failures.append("entry_timestamp_seconds must return None on invalid input")
+    if latest_beacon_payload_from_state(None) is not None:
+        failures.append("latest_beacon_payload_from_state(None) must be None")
+    bad_age = latest_beacon_payload_from_state(
+        {"latest_beacon": {"kind": "begin"}, "latest_ts": "bad"}
+    )["age_seconds"]
+    naive_age = latest_beacon_payload_from_state(
+        {"latest_beacon": {"kind": "begin"}, "latest_ts": "2026-01-01T00:00:00"},
+        now_unix=1_900_000_000.0,
+    )["age_seconds"]
+    if bad_age is not None or naive_age is None:
+        failures.append(f"latest_ts age handling wrong: {bad_age!r}, {naive_age!r}")
+    _check_agy_beacon_and_pace_single_scan(failures, sid)
+
+
+def _check_agy_beacon_and_pace_single_scan(failures, sid):
+    from statusline_lib import beacon as beacon_mod
+    from statusline_lib import transcript_summaries as summaries_mod
+    from statusline_lib.beacon_anchors import _scan_beacon_anchors
+    from statusline_lib.pace_walk import _discover_pace_groups, _walk_session_hourly
+
+    summaries_mod.reset_transcript_summaries()
+    scans = []
+    with (
+        patch.object(
+            summaries_mod,
+            "_scan_beacon_anchors",
+            side_effect=lambda p: scans.append(p) or _scan_beacon_anchors(p),
+        ),
+        patch.object(
+            beacon_mod,
+            "_beacons_latest_cached",
+            side_effect=AssertionError("AGY beacon must not hit walker TTL cache"),
+        ),
+    ):
+        for _ in range(3):
+            rendered_beacon, _ = beacon_mod.format_beacon(sid)
+            if not rendered_beacon or "building agy qol" not in rendered_beacon:
+                failures.append(f"format_beacon missed AGY beacon: {rendered_beacon!r}")
+    if len(scans) != 1:
+        failures.append(f"expected 1 scan across 3 renders, got {len(scans)}")
+
+    brain_root = os.path.join(_HOME, ".gemini", "antigravity-cli", "brain")
+    win_start = time.time() - 3600
+    groups = _discover_pace_groups([brain_root], win_start)
+    if ("antigravity", sid) not in groups:
+        failures.append(f"_discover_pace_groups missed AGY transcript: {groups!r}")
+    elif sum(_walk_session_hourly(groups[("antigravity", sid)], win_start, 2)) <= 0:
+        failures.append("_walk_session_hourly should accumulate Gemini 4 spend")
+
+
+def _check_agy_transcript_walk_beacon_and_metadata(failures):
+    from statusline_lib.transcript_summaries import reset_transcript_summaries
+
+    sid = "agy-live-session-42"
+    real_transcript, broken_transcript = _seed_agy_live_transcript(sid)
+    reset_transcript_summaries()
+
+    payload = _agy_payload(
+        session_id=sid,
+        conversation_id=sid,
+        conversation_title="AGY Live Session",
+        transcript_path=broken_transcript,
+        model={
+            "id": "Gemini 4 Carbon",
+            "display_name": "Gemini 4 Carbon",
+            "effort": "high",
+        },
+        cycle_mode="auto",
+        tool_confirmation_pending=True,
+        subagents=[{"name": "worker-1", "role": "Tests", "status": "running"}],
+    )
+    out, exc = _run_main(payload)
+    if exc is not None:
+        failures.append(f"full AGY render raised {exc!r}")
+    for expected in (
+        "gemini4-carbon",
+        "(High)",
+        "1 turn",
+        "AGY Live Session",
+        "[! confirm]",
+        "[auto]",
+        "building agy qol",
+        "agents:",
+        "Tests (running)",
+    ):
+        if expected not in out:
+            failures.append(f"full AGY render missing {expected!r} in {out!r}")
+    _check_agy_transcript_helpers(failures, sid, real_transcript, broken_transcript)
+
+
+def _check_agy_explicit_zero_cost_vs_omitted(failures):
+    walk = {**walk_transcript(""), "cost": 0.26, "subagent_cost": 0.11}
+    omitted = render_claude_statusline(_agy_payload(), "", walk, 1_000.0)
+    if "$0.26" not in omitted or "($0.11" not in omitted:
+        failures.append(f"omitted AGY cost must fall back to walk, got {omitted!r}")
+    zero_both = render_claude_statusline(
+        _agy_payload(cost={"total_usd": 0, "subagent_usd": 0}), "", walk, 1_000.0
+    )
+    if "$0.26" in zero_both or "sub)" in zero_both:
+        failures.append(
+            f"explicit zero AGY cost/subagent must be honored: {zero_both!r}"
+        )
+
+
+def _check_agy_model_and_context(failures):
+    folder = Path(_HOME) / ".gemini" / "antigravity-cli"
+    folder.mkdir(parents=True, exist_ok=True)
+    settings = folder / "settings.json"
+    carbon = "Gemini 4 Carbon (High)"
+    neon = "Orchestrator (Neon)"
+    unknown = "Unrecognized model"
+    transcript = folder / "switch.jsonl"
+    transcript.write_text(
+        '{"type":"USER_INPUT","content":"<USER_SETTINGS_CHANGE>\\n'
+        "The user changed setting `Model Selection` from Gemini 4 Neon (High) "
+        'to Gemini 4 Carbon (High). Next message."}\n'
+        '{"type":"PLANNER_RESPONSE","model":"gemini-4-hydrogen-high","input_tokens":100}\n',
+        encoding=_TEXT_ENCODING,
+    )
+    prior_switch = folder / "prior-switch.jsonl"
+    prior_switch.write_text(
+        '{"type":"USER_INPUT","content":"<USER_SETTINGS_CHANGE>\\n'
+        "The user changed setting `Model Selection` from Claude Opus 5.5 "
+        'to Orchestrator (Neon). Next message."}\n',
+        encoding=_TEXT_ENCODING,
+    )
+    for planner, executor, model, path, badge, denominator in (
+        (carbon, "", neon, "", "orchestrator-carbon", "1.05M (29.1%)"),
+        (carbon, "", neon, prior_switch, "orchestrator-carbon", "1.05M (29.1%)"),
+        (carbon, carbon, neon, "", "gemini4-carbon (High)", "1.05M (29.1%)"),
+        ("Gemini 4 Neon", "", neon, transcript, "orchestrator-carbon", "1.05M (29.1%)"),
+        ("", "", unknown, transcript, "gemini4-carbon (High)", "1.05M (29.1%)"),
+        ("", "", unknown, "", unknown, "???"),
+    ):
+        settings.write_text(
+            json.dumps(
+                {
+                    "model": neon,
+                    "orchestrator": {"planner": planner, "executor": executor},
+                }
+            ),
+            encoding=_TEXT_ENCODING,
+        )
+        payload = _agy_payload(
+            model={"id": model},
+            transcript_path=str(path),
+            context_window={
+                "context_window_size": 0,
+                "current_usage": {"input_tokens": 305_000},
+            },
+        )
+        with patch.dict(os.environ, STATUSLINE_PLATFORM="antigravity"):
+            out, exc = _run_main(payload)
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
+        if exc or badge not in plain or f"305.0K / {denominator}" not in plain:
+            failures.append(
+                f"expected {badge}, 305.0K / {denominator}: {plain!r}, {exc!r}"
+            )
 
 
 def check(failures):
     _check_claude_payload_broken_walk_renders_no_cache_field(failures)
     _check_agy_payload_renders_turn_marked_cache(failures)
     _check_agy_quota_never_hides_hottest_5h_window(failures)
+    _check_agy_transcript_walk_beacon_and_metadata(failures)
+    _check_agy_explicit_zero_cost_vs_omitted(failures)
+    _check_agy_model_and_context(failures)
 
 
 def main():
@@ -200,10 +420,7 @@ def main():
         for failure in failures:
             print(f"FAIL: {failure}")
         sys.exit(1)
-    print(
-        "OK: render_claude_statusline gates the agy cache fallback to agy "
-        "payloads and never hides the hottest per-horizon quota window"
-    )
+    print("OK: Antigravity model, context, cache, and quota dispatch")
 
 
 if __name__ == "__main__":

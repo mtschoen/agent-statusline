@@ -15,7 +15,9 @@ import json
 import os
 from datetime import datetime, timezone
 
+from .agy_transcript import antigravity_brain_transcript
 from .base import GREEN, RED, RESET, YELLOW, app_dir
+from .beacon_anchors import latest_beacon_payload_from_state
 from .beacon_cache import _beacons_latest_cached
 from .server_jobs import request_refresh
 from .transcript_summaries import summary_for
@@ -168,7 +170,11 @@ def format_beacon(session_id):
     if not session_id:
         return (None, None)
     session_id = str(session_id)
-    data = _beacons_latest_cached(session_id)
+    agy_path = antigravity_brain_transcript(session_id)
+    if agy_path:
+        data = latest_beacon_payload_from_state(summary_for("beacon-anchors", agy_path))
+    else:
+        data = _beacons_latest_cached(session_id)
     if not data:
         return (None, None)
     beacon = data.get("beacon")

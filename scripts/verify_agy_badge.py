@@ -8,6 +8,8 @@ Run from anywhere; imports from agent-statusline by path.
 
 import os
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -16,9 +18,11 @@ from statusline_lib.badge import (
     _gemini_tier_for,
     _gemini_variant_for,
     _gemini_version_for,
+    ctx_window_for_model,
+    format_context,
     format_model_badge,
 )
-from statusline_lib.base import CTX_DENOM, RESET
+from statusline_lib.base import CTX_DENOM, GREEN, RED, RESET
 
 
 def _check_gemini_version_for(failures):
@@ -122,6 +126,118 @@ def _check_claude_and_qwen_untouched(failures):
         failures.append("format_model_badge: qwen-coder badge regressed")
 
 
+def _check_gemini4_and_orchestrator(failures):
+    for raw_id, expected_label, variant in (
+        ("Gemini 4 Carbon (High)", "gemini4-carbon", "carbon"),
+        ("Gemini 4 Neon (Medium)", "gemini4-neon", "neon"),
+        ("Gemini 4 Argon (Medium)", "gemini4-argon", "argon"),
+        ("Gemini 4 Hydrogen (Low)", "gemini4-hydrogen", "hydrogen"),
+        ("gemini-4-carbon-high", "gemini4-carbon", "carbon"),
+    ):
+        badge = format_model_badge(raw_id, raw_id)
+        if expected_label not in badge:
+            failures.append(f"expected {expected_label!r} in {badge!r} for {raw_id!r}")
+        if _GEMINI_VARIANT_COLORS[variant] not in badge:
+            failures.append(f"expected {variant} color in {badge!r}")
+    # Explicit effort parameter when model id omits parens/slug suffix.
+    badge_with_effort = format_model_badge("Gemini 4 Carbon", effort="high")
+    if "gemini4-carbon" not in badge_with_effort or "(High)" not in badge_with_effort:
+        failures.append(f"expected effort fallback '(High)' in {badge_with_effort!r}")
+    # Orchestrator badges fold element modifier without duplicating '(Carbon)'.
+    for variant in ("Carbon", "Opus", "Sonnet", "Haiku", "Fable"):
+        badge = format_model_badge(f"Orchestrator ({variant})")
+        if f"orchestrator-{variant.lower()}" not in badge or f"({variant})" in badge:
+            failures.append(f"unexpected Orchestrator ({variant}) badge: {badge!r}")
+    orch_plain = format_model_badge("Orchestrator")
+    if "orchestrator" not in orch_plain:
+        failures.append(f"unexpected plain orchestrator badge: {orch_plain!r}")
+    # Space-separated Claude via Antigravity.
+    claude_agy = format_model_badge("Claude Opus 5.5 (High)")
+    if "opus5.5" not in claude_agy or "(High)" not in claude_agy:
+        failures.append(
+            f"expected opus5.5 (High) for Claude via AGY, got {claude_agy!r}"
+        )
+    # Window inference + AGY_CLI_AUTO_COMPACT_OVERRIDE.
+    if ctx_window_for_model("Gemini 4 Carbon (High)") != 1_048_576:
+        failures.append("ctx_window_for_model should return 1,048,576 for Gemini 4")
+    if ctx_window_for_model("Orchestrator (Neon)") != 1_048_576:
+        failures.append("ctx_window_for_model should return 1,048,576 for Orchestrator")
+    if ctx_window_for_model("Claude Opus 5.5 (High)") != 1_000_000:
+        failures.append(
+            "ctx_window_for_model should return 1,000,000 for Claude Opus 5.5"
+        )
+    saved = os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+    try:
+        for raw_val, used, expect_color in (
+            ("900K", 885_000, RED),
+            ("80%", 830_000, RED),
+            ("1M", 985_000, RED),
+            ("900000", 885_000, RED),
+            ("off", 100_000, GREEN),
+            ("   ", 100_000, GREEN),
+            ("bogus", 100_000, GREEN),
+        ):
+            os.environ["AGY_CLI_AUTO_COMPACT_OVERRIDE"] = raw_val
+            rendered = format_context(used, 1_048_576)
+            if expect_color not in rendered:
+                failures.append(
+                    f"AGY_CLI_AUTO_COMPACT_OVERRIDE={raw_val!r} at {used}: got {rendered!r}"
+                )
+    finally:
+        if saved is None:
+            os.environ.pop("AGY_CLI_AUTO_COMPACT_OVERRIDE", None)
+        else:
+            os.environ["AGY_CLI_AUTO_COMPACT_OVERRIDE"] = saved
+
+
+def _check_agy_model_selection_precedence(failures):
+    from statusline_lib.agy import resolve_agy_model
+
+    base = "Orchestrator (Neon)"
+    carbon = "Gemini 4 Carbon (High)"
+    with TemporaryDirectory() as temporary:
+        settings = Path(temporary) / "settings.json"
+        for contents, config, previous, selected, expected in (
+            ("{broken", None, "", "", base),
+            ("[]", [], "None", "gemini-4-carbon-high", "Orchestrator (Carbon)"),
+            (
+                '{"model":"Claude Opus 5.5"}',
+                None,
+                base,
+                "Claude Opus 5.5",
+                "Claude Opus 5.5",
+            ),
+            ("{}", {}, base, "Orchestrator (Opus)", "Orchestrator (Opus)"),
+            (
+                "{}",
+                {"planner": carbon},
+                "Claude Opus 5.5",
+                "Orchestrator (Neon)",
+                "Orchestrator (Carbon)",
+            ),
+            (
+                "{}",
+                {
+                    "planner": {"id": "Gemini 4 Carbon", "effort": "High"},
+                    "executor": carbon,
+                },
+                "None",
+                "Gemini 4 Neon (High)",
+                carbon,
+            ),
+        ):
+            settings.write_text(contents, encoding="utf-8")
+            result = resolve_agy_model(
+                {"model": {"id": base, "display_name": base}, "orchestrator": config},
+                {"selected_model": selected, "selected_model_from": previous},
+                settings,
+            )
+            if result != (expected, expected, ""):
+                failures.append(
+                    f"model precedence: {(contents, config, previous, selected)!r}: {result!r}"
+                )
+
+
 def check(failures):
     _check_gemini_version_for(failures)
     _check_gemini_variant_for(failures)
@@ -131,6 +247,8 @@ def check(failures):
     _check_format_model_badge_gemini_unknown_variant(failures)
     _check_format_model_badge_gemini_no_tier(failures)
     _check_claude_and_qwen_untouched(failures)
+    _check_gemini4_and_orchestrator(failures)
+    _check_agy_model_selection_precedence(failures)
 
 
 def main():

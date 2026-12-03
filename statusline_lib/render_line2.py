@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from .agy import format_agy_cache, format_agy_quota
+from .agy import agy_quota_to_rate_limits, format_agy_cache, format_agy_quota
 from .badge import format_context
 from .burnrate import format_burn_rate
 from .costfmt import format_cache, format_ttl
@@ -130,19 +130,20 @@ def render_line2(flags, inputs):
         if inputs.rate_limits
         else format_agy_quota(inputs.agy_quota, show_pace=flags["quota_pace"])
     )
-    # Subscription-scoped pool: gate it on the session actually having
-    # subscription rate limits, exactly as quota_summary does above. Enterprise
-    # and API-billed sessions get no `rate_limits` from Claude Code, so the
-    # dashboard's `fable` pool describes a different account than the one this
-    # session bills to -- it renders a permanent `fable: 0%` that is not merely
-    # uninformative but wrong.
+    agy_rate_limits = (
+        agy_quota_to_rate_limits(inputs.agy_quota)
+        if inputs.is_agy and not inputs.rate_limits
+        else None
+    )
+    effective_rate_limits = inputs.rate_limits or agy_rate_limits
+    # Anthropic's subscription-scoped Fable pool does not apply to Antigravity.
     fable_summary = (
         format_fable_quota(inputs.rate_limits, show_pace=flags["quota_pace"])
-        if inputs.rate_limits
+        if inputs.rate_limits and not inputs.is_agy
         else ""
     )
     burnrate_summary = (
-        format_burn_rate(inputs.rate_limits, show_target=flags["burn_target"])
+        format_burn_rate(effective_rate_limits, show_target=flags["burn_target"])
         if flags["burn_rate"] and money
         else ""
     )

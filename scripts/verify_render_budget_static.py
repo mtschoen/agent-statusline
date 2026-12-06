@@ -10,7 +10,8 @@ renders). Three scans make the cure mechanical instead of tribal.
 Bounded subprocesses, over the library and the entry points. Every subprocess
 call must carry an explicit numeric ``timeout=`` no greater than
 ``_MAX_SUBPROCESS_TIMEOUT`` seconds, at the call site or defaulted in the
-wrapper, and ``subprocess.Popen`` and ``time.sleep`` are banned outright. The
+wrapper (one named exemption: the background pace-hourly refresh, see
+``BACKGROUND_TIMEOUT_EXEMPTIONS`` in _render_budget_exemptions.py), and ``subprocess.Popen`` and ``time.sleep`` are banned outright. The
 resident server is why this is a scan over source rather than a measurement of
 a render: the refreshers still shell out to git and to the walker, but they do
 it on a bounded worker pool that the loop answering a client never waits on.
@@ -39,7 +40,11 @@ import ast
 import os
 import sys
 
+import _render_budget_exemptions as exemptions
 from _compat import is_stdlib_module, zip_strict
+
+_enclosing_function_name = exemptions.enclosing_function_name
+_numeric_value = exemptions.numeric_value
 
 _TEXT_ENCODING = "utf-8"
 
@@ -105,13 +110,6 @@ def _parse(path):
         return ast.parse(f.read(), filename=path)
 
 
-def _numeric_value(node):
-    """Return the numeric value of a Constant/negated-Constant node, else None."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return float(node.value)
-    return None
-
-
 def _default_timeouts(node):
     """Every defaulted `timeout` parameter of a function definition, positional
     and keyword-only alike, as (parameter name, default node) pairs."""
@@ -128,9 +126,19 @@ def _default_timeouts(node):
     return [(name, default) for name, default in defaults.items() if name == "timeout"]
 
 
+def _relative_key(path):
+    return exemptions.relative_key(path, _REPO)
+
+
+def _pool_only_call_violations(path):
+    """Calls that would run the exempt background walk on a render."""
+    return exemptions.pool_only_call_violations(_parse(path))
+
+
 def _subprocess_timeout_violations(path):
     """Yield (lineno, message) for subprocess calls without a bounded timeout."""
     tree = _parse(path)
+    constants = exemptions.module_constants(tree)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             # A wrapper that takes timeout as a parameter must bound its DEFAULT.
@@ -160,11 +168,13 @@ def _subprocess_timeout_violations(path):
                 yield (node.lineno, f"subprocess.{function.attr} without timeout=")
                 continue
             value = _numeric_value(timeout_keyword.value)
-            # A Name (forwarded parameter) is allowed: the wrapper's default
-            # is checked above, and explicit call-site overrides are caught
-            # by the constant check below when literal.
+            # A Name is allowed when it is a forwarded parameter (the
+            # wrapper's default is checked above); a module constant is
+            # checked by its value.
             if isinstance(timeout_keyword.value, ast.Name):
-                continue
+                value = constants.get(timeout_keyword.value.id)
+                if value is None:
+                    continue
             if value is None or value > _MAX_SUBPROCESS_TIMEOUT:
                 yield (
                     node.lineno,
@@ -172,14 +182,20 @@ def _subprocess_timeout_violations(path):
                     f" {_MAX_SUBPROCESS_TIMEOUT}",
                 )
         elif timeout_keyword is not None:
-            # Any other call passing a literal timeout (e.g. a walker wrapper)
-            # must also stay within the cap.
+            # Any other call passing a literal or module-constant timeout
+            # (e.g. a walker wrapper) must also stay within its cap.
             value = _numeric_value(timeout_keyword.value)
-            if value is not None and value > _MAX_SUBPROCESS_TIMEOUT:
-                yield (
-                    node.lineno,
-                    f"call passes timeout={value} > {_MAX_SUBPROCESS_TIMEOUT}",
-                )
+            if isinstance(timeout_keyword.value, ast.Name):
+                value = constants.get(timeout_keyword.value.id)
+            ceiling = exemptions.timeout_ceiling(
+                _relative_key(path),
+                tree,
+                node,
+                timeout_keyword.value,
+                _MAX_SUBPROCESS_TIMEOUT,
+            )
+            if value is not None and value > ceiling:
+                yield (node.lineno, f"call passes timeout={value} > {ceiling}")
         is_sleep = (
             isinstance(function, ast.Attribute)
             and isinstance(function.value, ast.Name)
@@ -195,21 +211,8 @@ def check_render_path_sync_calls(failures):
         relative = os.path.relpath(path, _REPO)
         for lineno, message in _subprocess_timeout_violations(path):
             failures.append(f"{relative}:{lineno}: {message}")
-
-
-def _enclosing_function_name(tree, node):
-    """The name of the innermost function `node` sits inside, or None when it
-    sits at module level. Innermost wins, so a call inside a nested helper is
-    attributed to the helper rather than to whatever encloses it."""
-    innermost = None
-    for candidate in ast.walk(tree):
-        if not isinstance(candidate, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if any(descendant is node for descendant in ast.walk(candidate)) and (
-            innermost is None or candidate.lineno > innermost.lineno
-        ):
-            innermost = candidate
-    return None if innermost is None else innermost.name
+        for lineno, message in _pool_only_call_violations(path):
+            failures.append(f"{relative}:{lineno}: {message}")
 
 
 def _attribute_calls(tree, attribute_names):

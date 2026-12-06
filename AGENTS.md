@@ -184,7 +184,11 @@ nothing outside the standard library except their one declared,
 function-local exception; the client makes exactly one socket send and one
 receive on its hot path; and every subprocess call reachable from
 `statusline_lib` carries an explicit `timeout=` no greater than 2s, with
-`Popen` and `time.sleep` banned there. `scripts/verify_render_budget.py`
+`Popen` and `time.sleep` banned there. The one exception is the background
+pace-hourly refresh (`pace._walk_pace_hourly`, called only from
+`refresh_pace_hourly_cache` on the worker pool, which no render waits on): it
+may take up to 30s, a fixed-spelling exemption in
+`scripts/_render_budget_exemptions.py`. `scripts/verify_render_budget.py`
 imports and runs those static checks as well as measuring a live server round
 trip (a real server on a random port, a real client subprocess, the median of
 nine runs, the better of three attempts), which must beat a 200ms budget,
@@ -201,7 +205,8 @@ recomputation elsewhere rather than blocking on it. "Elsewhere" is now
 `server_jobs.request_refresh` and the worker pool, not a detached child
 process. Git ref (`statusline_lib/gitref.py`), the beacons-latest walker
 lookup (`statusline_lib/beacon_cache.py`), the session-count psutil scan, the
-pace hourly walk, the burn-rate spend rescan, and the calibrated-ETA
+pace hourly series (one `agent-walker pace-hourly` call; a failed call keeps
+the last good series), the burn-rate spend rescan, and the calibrated-ETA
 bias-factor lookup all serve their cache stale-or-absent and submit
 recomputation as a pool job keyed by `(kind, str(argument))`, which keeps
 refreshes scoped per cwd and per window rather than starving every working

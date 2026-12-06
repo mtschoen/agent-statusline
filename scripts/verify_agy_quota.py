@@ -293,7 +293,10 @@ def _check_quota_converters(failures):
 
 
 def _check_weekly_target_uses_winning_pool(failures):
-    import json
+    """The weekly target on an Antigravity session is calibrated from the
+    winning pool's spend alone: the pool reaches agent-walker as `--pool 3p`
+    and only the pooled series feeds the target, however much unpooled spend
+    the fleet holds."""
     from pathlib import Path
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
@@ -302,52 +305,21 @@ def _check_weekly_target_uses_winning_pool(failures):
 
     rate_limits = agy_quota_to_rate_limits({"3p-weekly": _window(0.1, _HOUR)})
     start = _NOW + _HOUR - 7 * 86400
+    calls = []
+
+    def fake_subcommand(subcommand, *args, timeout=2):
+        calls.append((subcommand, *args))
+        pooled = "--pool" in args and args[args.index("--pool") + 1] == "3p"
+        return {"hourly": [5.0] if pooled else [unpooled_spend[0]]}
+
+    unpooled_spend = [0.0]
     with TemporaryDirectory() as temporary:
         root = Path(temporary)
-        extra_root = Path(temporary) / "claude-extra"
-        claude_transcript = extra_root / "proj" / "native-session.jsonl"
-        claude_transcript.parent.mkdir(parents=True)
-        claude_transcript.write_text(
-            json.dumps(
-                {
-                    "type": "assistant",
-                    "timestamp": _iso(_NOW - 60),
-                    "message": {
-                        "role": "assistant",
-                        "id": "msg_native_1",
-                        "model": "claude-opus-4-8",
-                        "usage": {"input_tokens": 1_000_000, "output_tokens": 0},
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "Inspecting PLANNER_RESPONSE records",
-                            }
-                        ],
-                    },
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        os.utime(claude_transcript, (_NOW, _NOW))
-        transcript = (
-            root / "session" / ".system_generated" / "logs" / "transcript.jsonl"
-        )
-        transcript.parent.mkdir(parents=True)
-        turns = [
-            {
-                "type": "PLANNER_RESPONSE",
-                "created_at": _iso(_NOW - 60),
-                "model": model,
-                "input_tokens": 1_000_000,
-            }
-            for model in ("claude-opus-4-8", "gemini-4-carbon-high", "unpriced-model")
-        ]
         with (
             patch.object(pace, "_now_unix", return_value=_NOW),
-            patch.object(
-                pace, "_walker_root_list", return_value=[str(root), str(extra_root)]
-            ),
+            patch.object(pace, "_walker_root_list", return_value=[str(root)]),
+            patch.object(pace, "antigravity_brain_roots", return_value=[]),
+            patch.object(pace, "_walker_subcommand", side_effect=fake_subcommand),
             patch.object(pace, "_PACE_HOURLY_CACHE_PATH", root / "cache.json"),
             patch.object(
                 pace,
@@ -362,12 +334,8 @@ def _check_weekly_target_uses_winning_pool(failures):
             ),
         ):
             results = []
-            for count in (1, 3):
-                transcript.write_text(
-                    "".join(json.dumps(turn) + "\n" for turn in turns[:count]),
-                    encoding="utf-8",
-                )
-                os.utime(transcript, (_NOW, _NOW))
+            for spend in (1.0, 100.0):
+                unpooled_spend[0] = spend
                 (root / "cache.json").unlink(missing_ok=True)
                 pace.weekly_sustainable_rate(rate_limits)  # fill the cold cache
                 target = pace.weekly_sustainable_rate(rate_limits)
@@ -375,13 +343,16 @@ def _check_weekly_target_uses_winning_pool(failures):
                 results.append((target, rendered))
             if not results[0][0] or results[0] != results[1]:
                 failures.append(f"non-3p spend changed the weekly target: {results!r}")
-            pool_spend = sum(pace._walk_pace_hourly(start, "3p"))
-            if pool_spend != 5.0:
+            # $5 at 90% used: $5/0.9 quota, the rest spread over the last hour.
+            expected_target = (5.0 / 0.9 - 5.0) / 60.0
+            if abs(results[0][0] - expected_target) > 1e-9:
                 failures.append(
-                    f"expected $5 of Antigravity 3p spend, got ${pool_spend}"
+                    f"weekly target {results[0][0]!r}, expected {expected_target!r}"
                 )
-            if sum(pace._walk_pace_hourly(start)) <= 0:
-                failures.append("mixed transcript should have spend")
+            if not calls or any(call[-2:] != ("--pool", "3p") for call in calls):
+                failures.append(f"walker calls lacked --pool 3p: {calls!r}")
+            if calls and calls[0][2] != repr(float(start)):
+                failures.append(f"walker window start {calls[0][2]!r}, want {start}")
 
 
 def check(failures):

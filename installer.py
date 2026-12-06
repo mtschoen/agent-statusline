@@ -92,8 +92,6 @@ def _parse_args():
 
 
 def _report_walker():
-    # Optional native pace-walker (agent-walker). Pure speedup -- the Python
-    # fallback runs identically when it isn't found.
     try:
         from statusline_lib import _find_walker_binary
 
@@ -102,11 +100,23 @@ def _report_walker():
         walker = None
     if walker:
         print(f"  walker (native):    {walker}")
-    else:
-        print("  walker (native):    not found -- using Python fallback")
         print(
-            "                      build ~/agent-walker/cpp or set AGENT_WALKER_BIN to enable"
+            "                      hourly pace needs an agent-walker with the"
+            " pace-hourly subcommand (newer than cpp/0.4.1); if the weekly"
+            " needle is missing, update agent-walker: git pull, then run its"
+            " install.sh (install.bat on Windows)"
         )
+    else:
+        print(
+            "  walker (native):    not found -- hourly pace cannot refresh;"
+            " progress beacons may go blank"
+        )
+        print(
+            "                      install agent-walker (pace-hourly for pace,"
+            " beacons-latest for beacons):"
+            " clone it and run its install.sh (install.bat on Windows),"
+        )
+        print("                      or set AGENT_WALKER_BIN to an agent-walker binary")
 
 
 def main():
@@ -305,6 +315,8 @@ def _install_claude_family(
             _print_install_report(
                 f"already current: {settings_path}", description, "Nothing to do."
             )
+            if on_installed is not None:
+                on_installed()
         return 0
 
     merge_statusline_family_settings(
@@ -407,6 +419,8 @@ def _install_antigravity(repo, dry_run):
         atomic_write_settings(target_path, document)
     for line in output_lines:
         print(line)
+    if code == 0 and not dry_run:
+        _report_walker()
     return code
 
 

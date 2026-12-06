@@ -4,7 +4,7 @@ reconstructed, normalized historical quota windows.
 Why this exists: the live util% is never logged (it arrives in the statusline
 payload and is discarded), so we cannot backtest against real historical %.
 Instead we reconstruct each past window's cumulative DOLLAR curve from the
-transcripts and normalize it to 100% at the window's end -- valid *because* the
+transcripts (one `agent-walker pace-hourly` call per window) and normalize it to 100% at the window's end -- valid *because* the
 user maxes the weekly quota every cycle, so weekly-total $ ~= quota. This makes
 the comparison between estimators fair (they all see identical synthetic data)
 even though the absolute % is not calibrated. Reset boundaries are supplied by
@@ -21,12 +21,13 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from statusline_lib.cost import _cost_for_turn
-from statusline_lib.pace import _discover_pace_groups, _parse_pace_line
 from statusline_lib.project import project_delta
-from statusline_lib.walker import _walker_root_list
+from statusline_lib.walker import _walker_root_list, _walker_subcommand
 
 _HOUR = 3600.0
+# A historical window prunes few files by mtime, so the offline walk gets far
+# more time than the statusline's 2 s render-path ceiling.
+_WALK_TIMEOUT_SECONDS = 120
 _CANDIDATES = [
     {
         "label": "trailing-12h",
@@ -66,41 +67,39 @@ _CANDIDATES = [
 ]
 
 
-def _accumulate_file(path, seen_ids, win_start_unix, win_end_unix, n_buckets, buckets):
-    """Parse one transcript file and add its per-hour cost into buckets in place."""
-    last_model = ""
-    try:
-        with open(path, "rb") as f:
-            for line in f:
-                parsed = _parse_pace_line(line, seen_ids, earliest=win_start_unix)
-                if parsed is None:
-                    continue
-                ts, usage, model_id = parsed
-                if model_id:
-                    last_model = model_id
-                if ts >= win_end_unix:
-                    continue
-                index = int((ts - win_start_unix) // 3600)
-                if 0 <= index < n_buckets:
-                    buckets[index] += _cost_for_turn(usage, model_id or last_model)
-    except OSError:
-        # Transcript unreadable mid-walk; skip and use whatever was accumulated.
-        return
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def reconstruct_window(roots, win_start_unix, win_end_unix):
-    """Hourly $-burn series for [win_start, win_end). Reuses the live walk's
-    discovery/parse/cost helpers so reconstruction matches the live walk."""
-    n_buckets = max(1, int((win_end_unix - win_start_unix) // 3600))
-    buckets = [0.0] * n_buckets
-    groups = _discover_pace_groups(roots, win_start_unix)
-    for paths in groups.values():
-        seen_ids = set()
-        for path in paths:
-            _accumulate_file(
-                path, seen_ids, win_start_unix, win_end_unix, n_buckets, buckets
-            )
-    return buckets
+    """Hourly $-burn series for [win_start, win_end), from the same
+    `agent-walker pace-hourly` walk the live needle reads. [] when no root
+    resolves, and None when the walk fails.
+
+    `--now` sizes the walker's buckets; it does not filter individual turns.
+    Only complete hours starting at win_start belong in the returned series."""
+    if not roots:
+        return []
+    n_buckets = int((win_end_unix - win_start_unix) // _HOUR)
+    extra_flags = []
+    for root in roots[1:]:
+        extra_flags += ["--extra-projects-root", root]
+    data = _walker_subcommand(
+        "pace-hourly",
+        "--win-start",
+        repr(float(win_start_unix)),
+        "--now",
+        repr(float(win_end_unix) - 1.0),
+        "--projects-root",
+        roots[0],
+        *extra_flags,
+        "--no-config",
+        timeout=_WALK_TIMEOUT_SECONDS,
+    )
+    hourly = data.get("hourly") if isinstance(data, dict) else None
+    if not isinstance(hourly, list) or not all(_is_number(v) for v in hourly):
+        return None
+    return hourly[:n_buckets]
 
 
 def normalize_to_full(hourly):
@@ -213,11 +212,18 @@ def _format_table(rows):
     return "\n".join(lines)
 
 
+def _fmt_iso(unix_ts):
+    return datetime.fromtimestamp(unix_ts, tz=timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
 def _aggregate_windows(windows, roots, period):
     """Score every candidate over every window that has spend.
 
-    Returns (agg, skipped): agg maps candidate label -> summed metrics + window
-    count; skipped counts windows with no spend to normalize."""
+    Returns (agg, skipped, failed_windows): agg maps candidate label -> summed
+    metrics + window count; skipped counts windows with no spend to normalize;
+    failed_windows lists (win_start, win_end) pairs whose walker call failed."""
     agg = {
         c["label"]: {
             "convergence_mae_h": 0.0,
@@ -228,8 +234,12 @@ def _aggregate_windows(windows, roots, period):
         for c in _CANDIDATES
     }
     skipped = 0
+    failed_windows = []
     for win_start, win_end in windows:
         hourly = reconstruct_window(roots, win_start, win_end)
+        if hourly is None:
+            failed_windows.append((win_start, win_end))
+            continue
         util_series = normalize_to_full(hourly)
         if not util_series:
             skipped += 1
@@ -245,7 +255,7 @@ def _aggregate_windows(windows, roots, period):
             bucket["jumpiness_h"] += metrics["jumpiness_h"]
             bucket["false_calls"] += metrics["false_calls"]
             bucket["windows"] += 1
-    return agg, skipped
+    return agg, skipped, failed_windows
 
 
 def main(argv=None):
@@ -277,14 +287,37 @@ def main(argv=None):
         if len(bounds) != 2:
             parser.error("--exclude must be exactly two ISO timestamps: 'start,end'")
         exclude = (bounds[0], bounds[1])
-    roots = _walker_root_list()
-
     windows = list(iter_windows(resets, period, exclude))
     if not windows:
         print("no usable windows (need >=2 adjacent resets ~one period apart)")
         return 1
 
-    agg, skipped = _aggregate_windows(windows, roots, period)
+    for start, end in windows:
+        if end - start < _HOUR:
+            print(
+                f"error: window {_fmt_iso(start)} -> {_fmt_iso(end)}"
+                " must span at least one hour for hourly backtesting",
+                file=sys.stderr,
+            )
+            return 1
+
+    agg, skipped, failed_windows = _aggregate_windows(
+        windows, _walker_root_list(), period
+    )
+    if failed_windows:
+        for win_start, win_end in failed_windows:
+            print(
+                f"error: agent-walker pace-hourly failed for window"
+                f" {_fmt_iso(win_start)} -> {_fmt_iso(win_end)}",
+                file=sys.stderr,
+            )
+        return 1
+    scored = agg[_CANDIDATES[0]["label"]]["windows"]
+    if scored == 0:
+        print(
+            f"no windows with spend to score (skipped {skipped} zero-spend window(s))"
+        )
+        return 1
 
     rows = []
     for candidate in _CANDIDATES:

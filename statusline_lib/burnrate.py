@@ -3,7 +3,8 @@
 Imports:
   base    -- color constants, color_high_bad
   cost    -- _cost_for_turn (per-turn $)
-  pace    -- _now_unix, _discover_pace_groups, _parse_pace_line, arrows/glyph
+  pace    -- _now_unix, arrows/glyph
+  spend_walk -- _discover_pace_groups, _parse_pace_line
   walker  -- _walker_root_list
 """
 
@@ -25,14 +26,13 @@ from .pace import (
     ARROW_DOWN,
     ARROW_UP,
     ON_TARGET_GLYPH,
-    _discover_pace_groups,
     _now_unix,
-    _parse_pace_line,
     weekly_needle,
     weekly_sustainable_rate,
 )
 from .prefs import pref
 from .server_jobs import request_refresh
+from .spend_walk import _discover_pace_groups, _parse_pace_line
 from .walker import _walker_root_list
 
 # Neutral grey for the rate number; the needle glyph carries the verdict color.

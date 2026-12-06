@@ -9,8 +9,8 @@ Antigravity writes per-session JSONL transcripts under
 prompt appends a `USER_INPUT` line with `source == "USER_EXPLICIT"`.
 
 Normalizing `PLANNER_RESPONSE` into the same `{"timestamp", "message"}` shape
-Claude Code uses lets `cost.py` and `pace_walk.py` share one accumulation and
-deduplication pipeline across both harnesses.
+Claude Code uses lets `cost.py` share one accumulation and deduplication
+pipeline across both harnesses.
 """
 
 import os
@@ -40,6 +40,19 @@ def antigravity_brain_transcript(session_id):
     return candidate if os.path.isfile(candidate) else None
 
 
+def antigravity_brain_roots():
+    """Existing Antigravity brain directories, realpath-canonical: the CLI's
+    `~/.gemini/antigravity-cli/brain` first, then `~/.gemini/antigravity/brain`
+    (where agy <=1.5.22 pointed). Each `<id>/` under one holds a transcript
+    agent-walker discovers when the directory is passed as a projects root."""
+    gemini_dir = os.path.join(os.path.expanduser("~"), ".gemini")
+    candidates = (
+        os.path.join(gemini_dir, "antigravity-cli", "brain"),
+        os.path.join(gemini_dir, "antigravity", "brain"),
+    )
+    return [os.path.realpath(path) for path in candidates if os.path.isdir(path)]
+
+
 def resolve_agy_transcript_path(raw_path, session_id=""):
     """Resolve an Antigravity transcript path, repairing the missing `-cli`
     segment in `payload['transcript_path']` when the repaired file exists."""
@@ -66,7 +79,7 @@ def resolve_agy_transcript_path(raw_path, session_id=""):
 
 def normalize_agy_assistant_entry(entry):
     """Convert an Antigravity `PLANNER_RESPONSE` dict into the Claude assistant
-    entry shape `cost.py` and `pace_walk.py` consume."""
+    entry shape `cost.py` consumes."""
     step_index = entry.get("step_index")
     message_id = f"agy-step:{step_index}" if step_index is not None else None
     usage = {

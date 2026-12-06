@@ -1,8 +1,9 @@
 """Verify the backtest harness reconstruction + scoring on a synthetic corpus.
 
-Writes a temp transcript spanning a single known window, then checks that
-reconstruct_window bins the spend into an hourly series whose length matches the
-window and whose sum equals the total turn cost; normalize_to_full turns the
+Fakes the agent-walker pace-hourly call, then checks that reconstruct_window
+builds the walker argv for the window, cuts the reply to whole window hours
+(length matches the window, sum equals the total turn cost) and keeps a failed
+walk (None) distinct from no-roots / zero-spend ([]); normalize_to_full turns the
 cumulative curve into a 0..100 synthetic-util series ending at exactly 100; and
 score_candidate runs project_delta across the window and returns finite
 convergence / jumpiness / false-call metrics.
@@ -10,12 +11,9 @@ convergence / jumpiness / false-call metrics.
 Run from anywhere; imports from `agent-statusline` by path.
 """
 
-import json
 import math
 import os
 import sys
-import tempfile
-from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import scripts.backtest_pace as bt
@@ -24,60 +22,71 @@ from statusline_lib.project import DEFAULT_PARAMS
 _HOUR = 3600.0
 
 
-def _line(ts_unix, message_id, output_tokens):
-    return json.dumps(
-        {
-            "timestamp": datetime.fromtimestamp(ts_unix, tz=timezone.utc)
-            .isoformat()
-            .replace("+00:00", "Z"),
-            "message": {
-                "role": "assistant",
-                "id": message_id,
-                "model": "claude-opus-4-8",
-                "usage": {"output_tokens": output_tokens},
-            },
-        }
-    )
+class _FakeWalker:
+    """Stands in for agent-walker pace-hourly: records each argv and answers
+    with one $25 turn a minute into every 24th hour, at the bucket count the
+    binary would report for the argv's --win-start and --now."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, subcommand, *args, timeout=2):
+        self.calls.append(((subcommand, *args), timeout))
+        win_start = float(args[args.index("--win-start") + 1])
+        now = float(args[args.index("--now") + 1])
+        buckets = max(1, int((now - win_start) // 3600) + 1)
+        return {"hourly": [25.0 if i % 24 == 0 else 0.0 for i in range(buckets)]}
 
 
 def _check_reconstruct_and_score(failures):
     period = 7 * 24 * _HOUR
     win_start = 1_700_000_000.0
     win_end = win_start + period
-    with tempfile.TemporaryDirectory() as tmp:
-        root = os.path.join(tmp, "projects", "slug")
-        os.makedirs(root)
-        path = os.path.join(root, "sess.jsonl")
-        with open(path, "w", encoding="utf-8") as f:
-            # one $25 turn every 24h -> 7 turns, total $175.
-            for day in range(7):
-                f.write(
-                    _line(win_start + day * 24 * _HOUR + 60, f"d{day}", 1_000_000)
-                    + "\n"
-                )
-
-        hourly = bt.reconstruct_window(
-            [os.path.join(tmp, "projects")], win_start, win_end
+    fake = _FakeWalker()
+    saved = bt._walker_subcommand
+    bt._walker_subcommand = fake
+    try:
+        hourly = bt.reconstruct_window(["root-a", "root-b"], win_start, win_end)
+        no_roots = bt.reconstruct_window([], win_start, win_end)
+        bt._walker_subcommand = lambda *_args, **_kwargs: None
+        failed = bt.reconstruct_window(["root-a"], win_start, win_end)
+    finally:
+        bt._walker_subcommand = saved
+    expected_argv = (
+        "pace-hourly",
+        "--win-start",
+        repr(win_start),
+        "--now",
+        repr(win_end - 1.0),
+        "--projects-root",
+        "root-a",
+        "--extra-projects-root",
+        "root-b",
+        "--no-config",
+    )
+    if fake.calls != [(expected_argv, bt._WALK_TIMEOUT_SECONDS)]:
+        failures.append(f"walker calls: {fake.calls!r}")
+    if no_roots != [] or failed is not None:
+        failures.append(f"no roots / failed walk: {no_roots!r} / {failed!r}")
+    if len(hourly) != int(period // 3600):
+        failures.append(
+            f"hourly length {len(hourly)} != {int(period // 3600)} window hours"
         )
-        if len(hourly) != int(period // 3600):
-            failures.append(
-                f"hourly length {len(hourly)} != {int(period // 3600)} window hours"
-            )
-        if abs(sum(hourly) - 175.0) > 1e-6:
-            failures.append(f"window total should be $175.00, got ${sum(hourly):.2f}")
+    if abs(sum(hourly) - 175.0) > 1e-6:
+        failures.append(f"window total should be $175.00, got ${sum(hourly):.2f}")
 
-        util_series = bt.normalize_to_full(hourly)
-        if not util_series or abs(util_series[-1] - 100.0) > 1e-6:
-            failures.append(
-                f"normalized util should end at 100, got {util_series[-1] if util_series else 'EMPTY'}"
-            )
-        if any(b - a < -1e-9 for a, b in zip(util_series, util_series[1:])):
-            failures.append("normalized util must be monotonically non-decreasing")
+    util_series = bt.normalize_to_full(hourly)
+    if not util_series or abs(util_series[-1] - 100.0) > 1e-6:
+        failures.append(
+            f"normalized util should end at 100, got {util_series[-1] if util_series else 'EMPTY'}"
+        )
+    if any(b - a < -1e-9 for a, b in zip(util_series, util_series[1:])):
+        failures.append("normalized util must be monotonically non-decreasing")
 
-        metrics = bt.score_candidate(hourly, util_series, period, DEFAULT_PARAMS)
-        for key in ("convergence_mae_h", "jumpiness_h", "false_calls"):
-            if key not in metrics or not math.isfinite(metrics[key]):
-                failures.append(f"score_candidate missing/non-finite metric: {key}")
+    metrics = bt.score_candidate(hourly, util_series, period, DEFAULT_PARAMS)
+    for key in ("convergence_mae_h", "jumpiness_h", "false_calls"):
+        if key not in metrics or not math.isfinite(metrics[key]):
+            failures.append(f"score_candidate missing/non-finite metric: {key}")
 
 
 def _check_window_segmentation(failures):
@@ -102,9 +111,50 @@ def _check_window_segmentation(failures):
         failures.append("should still yield the non-excluded windows")
 
 
+def _check_cli_rejections(failures):
+    import contextlib
+    import io
+    from unittest.mock import patch
+
+    r0 = "2026-01-01T00:00:00Z"
+    r1 = "2026-01-01T03:00:00Z"
+    r2 = "2026-01-01T06:00:00Z"
+    for days, resets, replies, expected, diagnostic_stream in (
+        (0.125, [r0, r1, r2], [{"hourly": [25, 0, 25]}, None], r1, "stderr"),
+        (0.125, [r0, r1], [{"hourly": [0, 0, 0]}], "no windows with spend", "stdout"),
+        # A nominal one-hour period still selects this 30-minute reset pair.
+        (
+            1 / 24,
+            [r0, "2026-01-01T00:30:00Z"],
+            [{"hourly": [0.6]}],
+            "at least one hour",
+            "stderr",
+        ),
+    ):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch.object(bt, "_walker_root_list", return_value=["root-a"]),
+            patch.object(bt, "_walker_subcommand", side_effect=replies),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = bt.main(["--period-days", str(days), "--resets", ",".join(resets)])
+        diagnostic = stderr if diagnostic_stream == "stderr" else stdout
+        if (
+            code == 0
+            or expected not in diagnostic.getvalue()
+            or "recommended default:" in stdout.getvalue() + stderr.getvalue()
+        ):
+            failures.append(
+                f"unexpected result for {resets}: {code}, {stdout.getvalue()!r}, {stderr.getvalue()!r}"
+            )
+
+
 def check(failures):
     _check_reconstruct_and_score(failures)
     _check_window_segmentation(failures)
+    _check_cli_rejections(failures)
 
 
 def main():

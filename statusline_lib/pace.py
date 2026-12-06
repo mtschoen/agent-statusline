@@ -4,38 +4,12 @@ import json
 import os
 from datetime import datetime, timezone
 
+from .agy_transcript import antigravity_brain_roots
 from .base import GREEN, RESET, app_dir, color_high_bad, ramp_color_for
-from .pace_walk import (
-    _discover_pace_groups as _discover_pace_groups,
-)
-from .pace_walk import (
-    _entry_in_window as _entry_in_window,
-)
-from .pace_walk import (
-    _pace_hourly_for_file as _pace_hourly_for_file,
-)
-from .pace_walk import (
-    _parse_pace_line as _parse_pace_line,
-)
-from .pace_walk import (
-    _scandir_entries as _scandir_entries,
-)
-from .pace_walk import (
-    _sum_hourly as _sum_hourly,
-)
-from .pace_walk import (
-    _walk_hourly_inline as _walk_hourly_inline,
-)
-from .pace_walk import (
-    _walk_hourly_parallel as _walk_hourly_parallel,
-)
-from .pace_walk import (
-    _walk_session_hourly as _walk_session_hourly,
-)
 from .prefs import pref
 from .project import is_on_target, project_delta
 from .server_jobs import request_refresh
-from .walker import _walker_root_list
+from .walker import _walker_root_list, _walker_subcommand
 
 # Current-rate arrow glyphs. Up = current rate is HOTTER than cumulative pace
 # (eating your buffer -> slow down); down = cooler (building buffer -> go nuts).
@@ -63,24 +37,62 @@ _PACE_HOURLY_CACHE_PATH = os.path.join(
 _PACE_CACHE_MAX_ENTRIES = 8
 
 
-def _walk_pace_hourly(win_start_unix, pool=None):
-    """Hourly in-window $-burn series from window start to now.
+_QUOTA_POOLS = ("gemini", "3p")
+# The pace-hourly call runs only in refresh_pace_hourly_cache, on the resident
+# server's worker pool, which no render waits on; the walk over a network
+# share can take several seconds, so it gets this ceiling instead of the 2 s
+# render cap (the one exemption in scripts/_render_budget_exemptions.py).
+_BACKGROUND_WALK_TIMEOUT_SECONDS = 30.0
 
-    Index 0 is the first hour of the window. Window-local only -- no trailing
-    cross-week bucket (the redesign dropped it). The native agent-walker bridge
-    is not used here because it returns scalars, not an hourly series.
-    """
+
+def _pace_roots(pool):
+    """The statusline's walker roots, plus every Antigravity brain directory
+    not already among them when `pool` names a quota pool. Only Antigravity
+    turns count under a pool, so the brain must reach the binary; without a
+    pool every turn counts, so the brain stays out of Claude's own needle."""
     roots = _walker_root_list()
+    if pool in _QUOTA_POOLS:
+        roots += [root for root in antigravity_brain_roots() if root not in roots]
+    return roots
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _walk_pace_hourly(win_start_unix, pool=None):
+    """Hourly in-window $-burn series from window start to now, from one call
+    of `agent-walker pace-hourly`.
+
+    Index 0 is the first hour of the window. Returns [] when no root resolves
+    (the binary is not called), and None when the walk fails (no binary, an
+    old binary without the subcommand, a timeout, or a malformed reply), so
+    the refresher can keep the last good series.
+    """
+    roots = _pace_roots(pool)
     if not roots:
         return []
-    now = _now_unix()
-    n_buckets = max(1, int((now - win_start_unix) // 3600) + 1)
-    groups = _discover_pace_groups(roots, win_start_unix)
-    if not groups:
-        return [0.0] * n_buckets
-    if len(groups) <= 2:
-        return _walk_hourly_inline(groups, win_start_unix, n_buckets, pool)
-    return _walk_hourly_parallel(groups, win_start_unix, n_buckets, pool)
+    extra_flags = []
+    for root in roots[1:]:
+        extra_flags += ["--extra-projects-root", root]
+    pool_flags = ["--pool", pool] if pool in _QUOTA_POOLS else []
+    data = _walker_subcommand(
+        "pace-hourly",
+        "--win-start",
+        repr(float(win_start_unix)),
+        "--now",
+        repr(_now_unix()),
+        "--projects-root",
+        roots[0],
+        *extra_flags,
+        "--no-config",
+        *pool_flags,
+        timeout=_BACKGROUND_WALK_TIMEOUT_SECONDS,
+    )
+    hourly = data.get("hourly") if isinstance(data, dict) else None
+    if isinstance(hourly, list) and all(_is_number(value) for value in hourly):
+        return hourly
+    return None
 
 
 def _read_hourly_entries():
@@ -123,7 +135,12 @@ def refresh_pace_hourly_cache(cache_key):
     )
     hourly = _walk_pace_hourly(win_start_unix, pool)
     entries = _read_hourly_entries()
-    entries[_hourly_key(win_start_unix, pool)] = {
+    key = _hourly_key(win_start_unix, pool)
+    if hourly is None:
+        # A failed walk never replaces a good series with an empty one.
+        entry = entries.get(key)
+        return entry.get("hourly", []) if entry is not None else []
+    entries[key] = {
         "computed_at_unix": _now_unix(),
         "hourly": hourly,
     }

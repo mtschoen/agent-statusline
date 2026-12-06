@@ -47,11 +47,11 @@ Package layout (dependency order, no cycles):
   prefs    -- live ~/.claude/.statusline-prefs.json resolver (pref/pref_bool)
   sessions -- pure cached session-count reads on the render path; psutil walks
               run only in pool-scheduled refreshes
-  walker   -- binary discovery, root resolution, native pace bridge
+  walker   -- binary discovery, root resolution, agent-walker subcommand calls
   cost     -- cost calc, transcript walking, context/cache/model-badge formatting
   beacon   -- beacon scanning, format_beacon, format_calibrated_eta, session timing
   diffstat -- format_lines (session +/- line counts for line 2)
-  pace_walk -- transcript discovery/parsing and hourly spend aggregation
+  spend_walk -- transcript discovery/parsing for the burn-rate window sum
   pace      -- pace cache, quota projections, and quota formatting
   teams    -- agent-teams teammate summary line (subagentStatusLine can't reach it)
   turns    -- line-1 session turn counter (typed prompts, assistant-step fallback)
@@ -223,15 +223,6 @@ from .pace import (
     weekly_exhaustion,
     weekly_needle,
 )
-from .pace_walk import (
-    _discover_pace_groups,
-    _pace_hourly_for_file,
-    _parse_pace_line,
-    _sum_hourly,
-    _walk_hourly_inline,
-    _walk_hourly_parallel,
-    _walk_session_hourly,
-)
 from .prefs import (
     load_prefs,
     pref,
@@ -281,6 +272,10 @@ from .sessions import (
     debounce_session_count,
     load_session_count_entry,
     session_count_cache_path,
+)
+from .spend_walk import (
+    _discover_pace_groups,
+    _parse_pace_line,
 )
 from .teams import (
     IDLE_THRESHOLD_SECONDS,

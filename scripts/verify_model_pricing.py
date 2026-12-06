@@ -1,6 +1,6 @@
 """Verify per-request and per-version pricing for Haiku 5.5, Fable/Mythos 5.2,
 and Sonnet 5.5 across direct turn pricing, transcript walks, incremental
-folding, burn-rate spend, and pace hourly buckets.
+folding, burn-rate spend, and the turn costs behind the pace hourly buckets.
 """
 
 import json
@@ -20,7 +20,6 @@ from statusline_lib.cost import (
     summarize_walk,
     walk_transcript,
 )
-from statusline_lib.pace_walk import _pace_hourly_for_file
 
 
 def _approx(actual, expected, tol=1e-9):
@@ -350,9 +349,20 @@ def _check_transcript_consumers(failures):
         win_start = datetime(2026, 11, 16, 15, 0, 0, tzinfo=timezone.utc).timestamp()
         spend = _spend_from_path(parent_path, set(), win_start)
         _assert_usd(failures, "_spend_from_path parent", spend, 0.11685)
-        buckets = _pace_hourly_for_file(parent_path, set(), win_start, 2)
-        _assert_usd(failures, "_pace_hourly_for_file bucket 0", buckets[0], 0.0077)
-        _assert_usd(failures, "_pace_hourly_for_file bucket 1", buckets[1], 0.10915)
+
+    # The hourly pace series now comes from agent-walker, whose fixtures pin
+    # its own prices; these pin the statusline's price for the same turns.
+    # p3 has no model, so it is priced with the carried-forward Haiku 5.5.
+    usages = {
+        json.loads(line)["message"]["id"]: json.loads(line)["message"]["usage"]
+        for line in parent_lines
+    }
+    hour_0 = _cost_for_turn(usages["p1"], "claude-haiku-5-5")
+    hour_1 = _cost_for_turn(usages["p2"], "claude-haiku-5-5") + _cost_for_turn(
+        usages["p3"], "claude-haiku-5-5"
+    )
+    _assert_usd(failures, "hour 0 turn cost", hour_0, 0.0077)
+    _assert_usd(failures, "hour 1 turn costs", hour_1, 0.10915)
 
 
 def check(failures):

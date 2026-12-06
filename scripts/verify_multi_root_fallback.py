@@ -4,8 +4,10 @@ _walk_pace_hourly multi-root behavior.
 Run:
     python scripts/verify_multi_root_fallback.py
 
-Builds a tmp filesystem layout, points HOME at it, asserts dollar totals across
-both the default and an extra root.  Cleans up on exit even on failure.
+Builds a tmp filesystem layout, points HOME at it, asserts both the default
+and an extra root resolve and reach the faked `agent-walker pace-hourly` call
+(plus the Antigravity brain directory under a quota pool). Cleans up on exit
+even on failure.
 """
 
 import json
@@ -13,31 +15,9 @@ import os
 import shutil
 import sys
 import tempfile
-from datetime import datetime, timezone
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-
-
-def make_jsonl(path, model, output_tokens):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    entry = {
-        "timestamp": iso,
-        "message": {
-            "role": "assistant",
-            "id": f"msg-{os.path.basename(path)}",
-            "model": model,
-            "usage": {
-                "input_tokens": 0,
-                "output_tokens": output_tokens,
-                "cache_read_input_tokens": 0,
-                "cache_creation_input_tokens": 0,
-            },
-        },
-    }
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
 
 
 def main():
@@ -53,18 +33,8 @@ def main():
         default_root = os.path.join(tmp, ".claude", "projects")
         extra_root = os.path.join(tmp, "extra-projects")
 
-        # 1M claude-opus-4-8 output tokens = $25.00 per turn.
-        # Use two turns in separate roots to verify multi-root aggregation.
-        make_jsonl(
-            os.path.join(default_root, "slug-default", "sess-d.jsonl"),
-            "claude-opus-4-8",
-            1_000_000,
-        )  # $25.00
-        make_jsonl(
-            os.path.join(extra_root, "slug-extra", "sess-e.jsonl"),
-            "claude-opus-4-8",
-            1_000_000,
-        )  # $25.00
+        os.makedirs(os.path.join(default_root, "slug-default"))
+        os.makedirs(os.path.join(extra_root, "slug-extra"))
 
         config_path = os.path.join(tmp, ".claude", "walker-roots.json")
         os.makedirs(os.path.dirname(config_path), exist_ok=True)
@@ -77,29 +47,64 @@ def main():
             if mod_name == "statusline_lib" or mod_name.startswith("statusline_lib."):
                 del sys.modules[mod_name]
         import statusline_lib
+        import statusline_lib.agy_transcript as agy_transcript
         import statusline_lib.pace as pace_module
 
         roots = statusline_lib._walker_root_list()
         assert os.path.realpath(default_root) in roots, f"default root missing: {roots}"
         assert os.path.realpath(extra_root) in roots, f"extra root missing: {roots}"
 
-        # Win start far enough in the past that both transcripts (timestamped
-        # "now") fall inside the window.
-        win_start = datetime.now(timezone.utc).timestamp() - 3600
+        # The Antigravity CLI brain exists under HOME; the legacy
+        # ~/.gemini/antigravity/brain does not, so only the first is found.
+        brain = os.path.join(tmp, ".gemini", "antigravity-cli", "brain")
+        os.makedirs(brain)
+        brains = agy_transcript.antigravity_brain_roots()
+        assert brains == [os.path.realpath(brain)], f"brain roots: {brains}"
 
-        # Pin _now_unix so n_buckets covers the window.
+        win_start = 1_780_000_000.0
         original_now_unix = pace_module._now_unix
+        original_subcommand = pace_module._walker_subcommand
         pace_module._now_unix = lambda: win_start + 3600
+        calls = []
 
-        hourly = pace_module._walk_pace_hourly(win_start)
+        def fake_subcommand(subcommand, *args, timeout=2):
+            calls.append((subcommand, *args))
+            return {"hourly": [25.0, 25.0], "buckets": 2}
 
-        total = sum(hourly)
-        expected = 50.0
-        assert abs(total - expected) < 0.01, (
-            f"multi-root total got ${total:.4f}, expected ${expected:.4f}"
+        pace_module._walker_subcommand = fake_subcommand
+        try:
+            hourly = pace_module._walk_pace_hourly(win_start)
+            pooled = pace_module._walk_pace_hourly(win_start, "gemini")
+        finally:
+            pace_module._walker_subcommand = original_subcommand
+
+        prefix = (
+            "pace-hourly",
+            "--win-start",
+            repr(win_start),
+            "--now",
+            repr(win_start + 3600),
+            "--projects-root",
+            os.path.realpath(default_root),
+            "--extra-projects-root",
+            os.path.realpath(extra_root),
         )
+        expected_calls = [
+            (*prefix, "--no-config"),
+            (
+                *prefix,
+                "--extra-projects-root",
+                os.path.realpath(brain),
+                "--no-config",
+                "--pool",
+                "gemini",
+            ),
+        ]
+        assert calls == expected_calls, f"walker argv: {calls}"
+        assert hourly == pooled == [25.0, 25.0], f"hourly: {hourly} / {pooled}"
         print(
-            f"OK: multi-root total=${total:.4f} across {len(hourly)} hourly bucket(s)"
+            f"OK: both roots reach pace-hourly, the brain joins under a pool;"
+            f" {len(hourly)} hourly bucket(s)"
         )
     finally:
         if old_home is None:

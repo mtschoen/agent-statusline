@@ -198,6 +198,179 @@ def _check_pace_refresh_write_error_suppressed(failures):
         failures.append(f"write-error refresh: expected [7.0], got {returned!r}")
 
 
+class _SubcommandRecorder:
+    """Stands in for walker._walker_subcommand; records each argv and answers
+    with a canned reply. Never spawns a process."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+        self.timeouts = []
+
+    def __call__(self, subcommand, *args, timeout=2):
+        self.calls.append((subcommand, *args))
+        self.timeouts.append(timeout)
+        return self.reply
+
+
+def _pin_walk(roots, recorder, brain_roots=()):
+    """Point pace's walk at fixed roots, a fixed brain-root list, a pinned
+    clock and a recording subcommand fake. Returns the state to restore."""
+    saved = (
+        pace._walker_root_list,
+        pace._walker_subcommand,
+        pace.antigravity_brain_roots,
+        pace._now_unix,
+    )
+    pace._walker_root_list = lambda: list(roots)
+    pace._walker_subcommand = recorder
+    pace.antigravity_brain_roots = lambda: list(brain_roots)
+    pace._now_unix = lambda: _NOW
+    return saved
+
+
+def _restore_walk(saved):
+    (
+        pace._walker_root_list,
+        pace._walker_subcommand,
+        pace.antigravity_brain_roots,
+        pace._now_unix,
+    ) = saved
+
+
+def _expected_argv(roots, pool=None):
+    extra_flags = []
+    for root in roots[1:]:
+        extra_flags += ["--extra-projects-root", root]
+    pool_flags = ["--pool", pool] if pool in ("gemini", "3p") else []
+    return (
+        "pace-hourly",
+        "--win-start",
+        repr(float(_WIN_START)),
+        "--now",
+        repr(_NOW),
+        "--projects-root",
+        roots[0],
+        *extra_flags,
+        "--no-config",
+        *pool_flags,
+    )
+
+
+def _check_walk_builds_argv_and_returns_hourly(failures):
+    """(a) Two roots and pool gemini: one subcommand call with the exact argv,
+    and the reply's hourly list comes back."""
+    roots = ["root-one", "root-two"]
+    recorder = _SubcommandRecorder({"hourly": [1.0, 2.0], "buckets": 2})
+    saved = _pin_walk(roots, recorder)
+    try:
+        result = pace._walk_pace_hourly(_WIN_START, "gemini")
+    finally:
+        _restore_walk(saved)
+    if result != [1.0, 2.0]:
+        failures.append(f"walk result: expected [1.0, 2.0], got {result!r}")
+    if recorder.calls != [_expected_argv(roots, "gemini")]:
+        failures.append(f"walk argv: {recorder.calls!r}")
+    # The refresh runs on the server's pool, never on a render, so it gets the
+    # background ceiling rather than the 2 s render cap.
+    if recorder.timeouts != [30.0] or pace._BACKGROUND_WALK_TIMEOUT_SECONDS != 30.0:
+        failures.append(f"walk timeout: {recorder.timeouts!r}")
+
+
+def _check_walk_pool_flags(failures):
+    """No pool and an unknown pool pass no --pool; 3p passes --pool 3p."""
+    for pool in (None, "banana", "3p"):
+        recorder = _SubcommandRecorder({"hourly": [0.0]})
+        saved = _pin_walk(["root-one"], recorder)
+        try:
+            pace._walk_pace_hourly(_WIN_START, pool)
+        finally:
+            _restore_walk(saved)
+        if recorder.calls != [_expected_argv(["root-one"], pool)]:
+            failures.append(f"pool {pool!r} argv: {recorder.calls!r}")
+
+
+def _check_walk_adds_brain_roots_under_a_pool(failures):
+    """Under a quota pool the Antigravity brain directories reach the binary
+    as extra roots (skipping one already in the root list); without a pool
+    they stay out, so Claude's own needle never counts Antigravity spend."""
+    roots = ["root-one", "root-two"]
+    brains = ["brain-cli", "root-two"]
+    recorder = _SubcommandRecorder({"hourly": [0.0]})
+    saved = _pin_walk(roots, recorder, brains)
+    try:
+        pace._walk_pace_hourly(_WIN_START, "gemini")
+        pace._walk_pace_hourly(_WIN_START)
+    finally:
+        _restore_walk(saved)
+    expected = [
+        _expected_argv(["root-one", "root-two", "brain-cli"], "gemini"),
+        _expected_argv(roots),
+    ]
+    if recorder.calls != expected:
+        failures.append(f"brain roots argv: {recorder.calls!r}")
+
+
+def _check_walk_no_roots_never_calls(failures):
+    """(c) No roots: the binary is never called and the series is []."""
+    recorder = _SubcommandRecorder({"hourly": [9.0]})
+    saved = _pin_walk([], recorder)
+    try:
+        result = pace._walk_pace_hourly(_WIN_START)
+    finally:
+        _restore_walk(saved)
+    if result != [] or recorder.calls:
+        failures.append(f"no roots: result {result!r}, calls {recorder.calls!r}")
+
+
+def _check_walk_bad_replies_are_failures(failures):
+    """(d) Anything but a list of numbers under "hourly" is a failed walk."""
+    for reply in (
+        None,
+        [1.0],
+        {},
+        {"hourly": "x"},
+        {"hourly": [1.0, "2"]},
+        {"hourly": [True]},
+    ):
+        saved = _pin_walk(["root-one"], _SubcommandRecorder(reply))
+        try:
+            result = pace._walk_pace_hourly(_WIN_START)
+        finally:
+            _restore_walk(saved)
+        if result is not None:
+            failures.append(f"reply {reply!r}: expected None, got {result!r}")
+
+
+def _check_failed_walk_keeps_cache(failures):
+    """(b) A failed walk after a good entry exists writes nothing (the cache
+    file is byte-identical) and returns the old series; with no entry it
+    returns []."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cache_path = os.path.join(tmp, "pace-cache-v2.json")
+        with open(cache_path, "w", encoding=_TEXT_ENCODING) as f:
+            json.dump(_pace_cache_entry(_WIN_START, _NOW - 60, [3.0, 4.0]), f)
+        with open(cache_path, "rb") as f:
+            before = f.read()
+        saved_path = pace._PACE_HOURLY_CACHE_PATH
+        saved = _pin_walk(["root-one"], _SubcommandRecorder(None))
+        pace._PACE_HOURLY_CACHE_PATH = cache_path
+        try:
+            kept = pace.refresh_pace_hourly_cache(_WIN_START)
+            absent = pace.refresh_pace_hourly_cache((_WIN_START + 3600, "gemini"))
+        finally:
+            _restore_walk(saved)
+            pace._PACE_HOURLY_CACHE_PATH = saved_path
+        with open(cache_path, "rb") as f:
+            after = f.read()
+    if kept != [3.0, 4.0]:
+        failures.append(f"failed walk: expected old series, got {kept!r}")
+    if absent != []:
+        failures.append(f"failed walk without entry: expected [], got {absent!r}")
+    if after != before:
+        failures.append("failed walk rewrote the cache file")
+
+
 def main():
     failures = []
     _check_pace_fresh_hit(failures)
@@ -205,6 +378,12 @@ def main():
     _check_pace_miss_returns_empty_and_spawns(failures)
     _check_pace_refresh_writes_cache(failures)
     _check_pace_refresh_write_error_suppressed(failures)
+    _check_walk_builds_argv_and_returns_hourly(failures)
+    _check_walk_pool_flags(failures)
+    _check_walk_adds_brain_roots_under_a_pool(failures)
+    _check_walk_no_roots_never_calls(failures)
+    _check_walk_bad_replies_are_failures(failures)
+    _check_failed_walk_keeps_cache(failures)
 
     if failures:
         for f in failures:

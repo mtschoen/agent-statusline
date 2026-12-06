@@ -142,8 +142,18 @@ identity); fields are omitted when their data isn't available:
   exactly at reset (and the window is past its warm-up), the arrow is replaced by
   a green **☯** - you're riding the wave to 100% right at the cutoff. A day-1
   prior shrinks both signals toward "on track" early in the window, so a fresh
-  window doesn't read a wild projection off a tiny denominator. The per-hour walk
-  is cached to `~/.claude/.statusline-pace-hourly-cache-v2.json` with a 15s TTL.
+  window doesn't read a wild projection off a tiny denominator. The per-hour
+  series comes from one call of the native walker,
+  `agent-walker pace-hourly`, over the statusline's own walker roots (plus the
+  Antigravity brain directories when the window belongs to an Antigravity
+  quota pool). There is no Python fallback: without an `agent-walker` that
+  supports `pace-hourly`, no fresh hourly series is written. A failed,
+  missing, or timed-out call keeps the last good cached series; when the
+  cache has no entry yet, the current-rate forecast, weekly exhaustion clock,
+  and adaptive burn-rate target are unavailable (leaving the needle and
+  exhaustion clock blank and the target at its flat default, while `wk:`
+  still renders its cumulative `util / elapsed` delta). The series is cached
+  to `~/.claude/.statusline-pace-hourly-cache-v2.json` with a 15s TTL.
 
   The trailing-24h current-rate estimator was chosen empirically: a backtest
   (`scripts/backtest_pace.py`) replays candidate estimators against
@@ -356,6 +366,17 @@ constants in the script if your scale differs.
 ```sh
 git clone https://github.com/mtschoen/agent-statusline.git ~/agent-statusline
 ```
+
+Weekly current-rate pace features use the native
+[agent-walker](https://github.com/mtschoen/agent-walker) `pace-hourly` command
+(`cpp/0.5.0` or newer). Clone agent-walker and run `install.sh` (`install.bat`
+on Windows), or set `AGENT_WALKER_BIN` to the binary. If `pace-hourly` fails,
+the last good hourly series is retained. With no cached series, the weekly
+needle and exhaustion clock are blank, the burn target uses its flat rate,
+and `wk:` still shows its cumulative `util / elapsed` projection.
+
+Progress-beacon lookups use `agent-walker beacons-latest` independently. If
+that lookup fails, the beacon can go blank even when it was previously cached.
 
 Then configure the statusline for the target CLI. The installer merges the
 platform's JSON or TOML configuration while preserving unrelated settings:

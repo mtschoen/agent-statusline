@@ -158,7 +158,64 @@ def _check_install_antigravity_keeps_subagent_key(failures):
             )
 
 
+def _run_antigravity(dry_run=False):
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = install._install_antigravity(REPO, dry_run=dry_run)
+    return code, buffer.getvalue()
+
+
+def _run_claude_with_walker(walker, dry_run=False, run=_run_claude):
+    import statusline_lib
+
+    original = statusline_lib._find_walker_binary
+    statusline_lib._find_walker_binary = lambda: walker
+    try:
+        return run(dry_run=dry_run)
+    finally:
+        statusline_lib._find_walker_binary = original
+
+
+def _check_found_walker_gets_pace_hourly_guidance(failures):
+    with fake_home() as home, registration(_REGISTERED):
+        _seed_settings(home)
+        for label in ("updated", "already current"):
+            _code, output = _run_claude_with_walker("/fake/agent-walker")
+            if label not in output:
+                failures.append(f"expected a {label} report, got {output!r}")
+            if "/fake/agent-walker" not in output or "pace-hourly" not in output:
+                failures.append(
+                    f"{label} install should give pace-hourly guidance: {output!r}"
+                )
+        _code, output = _run_claude_with_walker("/fake/agent-walker", dry_run=True)
+        if "walker" in output:
+            failures.append(f"dry-run output should not mention the walker: {output!r}")
+
+
+def _check_antigravity_install_reports_walker(failures):
+    with fake_home():
+        for label in ("updated", "already current"):
+            _code, output = _run_claude_with_walker(
+                "/fake/agent-walker", run=_run_antigravity
+            )
+            if label not in output:
+                failures.append(f"antigravity expected a {label} report: {output!r}")
+            if "/fake/agent-walker" not in output or "pace-hourly" not in output:
+                failures.append(
+                    f"antigravity {label} install should report the walker: {output!r}"
+                )
+        _code, output = _run_claude_with_walker(
+            "/fake/agent-walker", dry_run=True, run=_run_antigravity
+        )
+        if "walker" in output:
+            failures.append(
+                f"antigravity dry-run should not mention the walker: {output!r}"
+            )
+
+
 def check(failures):
+    _check_antigravity_install_reports_walker(failures)
+    _check_found_walker_gets_pace_hourly_guidance(failures)
     _check_merge_removes_subagent_key(failures)
     _check_already_current_without_subagent_key(failures)
     _check_describe_names_the_mod(failures)

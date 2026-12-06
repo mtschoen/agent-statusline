@@ -49,8 +49,10 @@ _CLIENT = os.path.join(_REPO, "statusline_client.py")
 
 # A ceiling rather than a measurement: a healthy client answers in well under
 # a second, so this only elapses when the client hangs, and then the check
-# fails instead of blocking the suite.
-_HARD_TIMEOUT_SECONDS = 30
+# fails instead of blocking the suite. Fifty simultaneous interpreter launches
+# can take longer than 30 seconds on the Windows CI host, so that host gets a
+# larger ceiling without changing the behavior being asserted.
+_HARD_TIMEOUT_SECONDS = 120 if os.name == "nt" else 30
 
 # The four harness platforms base.app_dir() knows by name.
 _PLATFORMS = ("claude", "qwen", "kimi", "antigravity")

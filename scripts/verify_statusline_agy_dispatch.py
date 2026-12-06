@@ -260,9 +260,9 @@ def _check_agy_transcript_helpers(failures, sid, real_transcript, broken_transcr
 
 def _check_agy_beacon_and_pace_single_scan(failures, sid):
     from statusline_lib import beacon as beacon_mod
+    from statusline_lib import pace as pace_mod
     from statusline_lib import transcript_summaries as summaries_mod
     from statusline_lib.beacon_anchors import _scan_beacon_anchors
-    from statusline_lib.pace_walk import _discover_pace_groups, _walk_session_hourly
 
     summaries_mod.reset_transcript_summaries()
     scans = []
@@ -285,13 +285,23 @@ def _check_agy_beacon_and_pace_single_scan(failures, sid):
     if len(scans) != 1:
         failures.append(f"expected 1 scan across 3 renders, got {len(scans)}")
 
-    brain_root = os.path.join(_HOME, ".gemini", "antigravity-cli", "brain")
-    win_start = time.time() - 3600
-    groups = _discover_pace_groups([brain_root], win_start)
-    if ("antigravity", sid) not in groups:
-        failures.append(f"_discover_pace_groups missed AGY transcript: {groups!r}")
-    elif sum(_walk_session_hourly(groups[("antigravity", sid)], win_start, 2)) <= 0:
-        failures.append("_walk_session_hourly should accumulate Gemini 4 spend")
+    # Under the session's quota pool the seeded brain reaches agent-walker as a
+    # projects root, even when no walker root resolves on its own.
+    brain_root = os.path.realpath(
+        os.path.join(_HOME, ".gemini", "antigravity-cli", "brain")
+    )
+    calls = []
+    with (
+        patch.object(pace_mod, "_walker_root_list", return_value=[]),
+        patch.object(
+            pace_mod,
+            "_walker_subcommand",
+            side_effect=lambda *args, **_: calls.append(args) or {"hourly": [1.5]},
+        ),
+    ):
+        hourly = pace_mod._walk_pace_hourly(time.time() - 3600, "gemini")
+    if hourly != [1.5] or not calls or calls[0][5:7] != ("--projects-root", brain_root):
+        failures.append(f"AGY brain missed the pace-hourly roots: {calls!r}")
 
 
 def _check_agy_transcript_walk_beacon_and_metadata(failures):

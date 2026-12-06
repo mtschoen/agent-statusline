@@ -27,6 +27,16 @@ case, so `OFF` also disables it. While it is off the job reports `skipped`,
 which passes. To run Windows CI again, delete the variable or set it to `on`;
 the change applies from the next run.
 
+## Pin-only pull requests skip the heavy jobs
+
+The `changes` job in `.gitea/workflows/ci.yml` runs `ci/classify-changed-paths.py`
+on pull requests. When the only path changed since the merge base is
+`.aislop/fork-commit` (an aislop pin bump), `Lint`, both Linux test jobs and the
+Windows job are skipped by a job-level `if:`; the separate aislop workflow still
+runs. Verify on the next real pin-only PR that Skipped satisfies the `*` context.
+Other non-cancelled runs, including pushes and classifier failures, run the Linux
+jobs and Windows unless `WINDOWS_CI` is `off`. Tests: `scripts/verify_ci_classifier.py`.
+
 ## Python floor: 3.9, with an old-syntax guard
 
 The supported floor is `python_floor.MIN_PYTHON` (3.9, stock macOS

@@ -14,10 +14,14 @@ Run the real installer with an isolated home. A custom footer (status line, colo
 byte-identical and the installer must report `already current`.
 
 ```powershell
-$smokeHome = Join-Path $env:TEMP ('codex-footer-' + [guid]::NewGuid())
+$smokeHome = Join-Path ([System.IO.Path]::GetTempPath()) ('codex-footer-' + [guid]::NewGuid())
 $previousProfile = $env:USERPROFILE
+$previousHome = $env:HOME
 try {
+    # Windows Python resolves ~ from USERPROFILE; POSIX Python resolves it
+    # from HOME. Override both so the installer never reaches the real home.
     $env:USERPROFILE = $smokeHome
+    $env:HOME = $smokeHome
     New-Item -ItemType Directory -Path "$smokeHome/.codex" | Out-Null
     $configuration = "$smokeHome/.codex/config.toml"
     $customFooter = "[tui]`nstatus_line = ['context-remaining']`nstatus_line_use_colors = false`nterminal_title = ['activity']`n"
@@ -30,6 +34,7 @@ try {
     }
 } finally {
     $env:USERPROFILE = $previousProfile
+    $env:HOME = $previousHome
 }
 ```
 

@@ -4,8 +4,9 @@ beacon.py, plus _iter_beacons_in_text, _iter_assistant_beacons, _apply_beacon
 and _scan_beacon_anchors from beacon_anchors.py, which is where the pass over
 a whole transcript lives.
 
-Walker-dependent paths (format_beacon, _bias_factor_cached,
-format_calibrated_eta) live in verify_beacon_walker.py.
+Walker-dependent paths live in verify_beacon_walker.py (format_beacon,
+format_calibrated_eta), verify_beacon_bias_cache.py (_bias_factor_cached) and
+verify_beacon_latest_cache.py (beacons-latest cache).
 
 Run from anywhere; imports from `agent-statusline` package by path.
 """

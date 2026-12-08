@@ -84,6 +84,9 @@ def _check_reconstruct_and_score(failures):
         failures.append("normalized util must be monotonically non-decreasing")
 
     metrics = bt.score_candidate(hourly, util_series, period, DEFAULT_PARAMS)
+    if metrics is None:
+        failures.append("positive control should have replay observations")
+        return
     for key in ("convergence_mae_h", "jumpiness_h", "false_calls"):
         if key not in metrics or not math.isfinite(metrics[key]):
             failures.append(f"score_candidate missing/non-finite metric: {key}")
@@ -130,6 +133,31 @@ def _check_cli_rejections(failures):
             "at least one hour",
             "stderr",
         ),
+        # A one-hour period has no pre-reset hourly sample, so nothing is scored.
+        (
+            1 / 24,
+            [r0, "2026-01-01T01:00:00Z"],
+            [{"hourly": [25.0]}],
+            "no windows with spend and a pre-reset observation",
+            "stdout",
+        ),
+        # Samples without a usable projection are not observations.
+        (
+            0.125,
+            [r0, r1],
+            [{"hourly": [0, 0, 25]}],
+            "no windows with spend and a pre-reset observation",
+            "stdout",
+        ),
+        # A sample at the supplied reset is outside the replay even when the
+        # nominal period is longer than the actual reset interval.
+        (
+            0.052083333333333336,
+            [r0, "2026-01-01T01:00:00Z"],
+            [{"hourly": [25.0]}],
+            "no windows with spend and a pre-reset observation",
+            "stdout",
+        ),
     ):
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -149,9 +177,41 @@ def _check_cli_rejections(failures):
             failures.append(
                 f"unexpected result for {resets}: {code}, {stdout.getvalue()!r}, {stderr.getvalue()!r}"
             )
+        if (
+            days == 1 / 24
+            and "01:00:00Z" in resets[-1]
+            and "skipped 1" not in stdout.getvalue()
+        ):
+            failures.append(
+                f"one-hour window should be skipped once: {stdout.getvalue()!r}"
+            )
+
+
+def _check_scored_positive_control(failures):
+    import contextlib
+    import io
+    from unittest.mock import patch
+
+    stdout = io.StringIO()
+    with (
+        patch.object(bt, "_walker_root_list", return_value=["root-a"]),
+        patch.object(bt, "_walker_subcommand", return_value={"hourly": [25, 0, 25]}),
+        contextlib.redirect_stdout(stdout),
+    ):
+        code = bt.main(
+            [
+                "--period-days",
+                "0.125",
+                "--resets",
+                "2026-01-01T00:00:00Z,2026-01-01T03:00:00Z",
+            ]
+        )
+    if code != 0 or "recommended default:" not in stdout.getvalue():
+        failures.append(f"3h period should score and recommend: {code}")
 
 
 def check(failures):
+    _check_scored_positive_control(failures)
     _check_reconstruct_and_score(failures)
     _check_window_segmentation(failures)
     _check_cli_rejections(failures)

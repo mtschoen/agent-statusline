@@ -131,28 +131,37 @@ def _count_reverting_flips(values, horizon):
     return flips
 
 
-def score_candidate(hourly, util_series, period_seconds, params):
+def score_candidate(hourly, util_series, period_seconds, params, reset_seconds=None):
     """Replay project_delta hour-by-hour; return convergence/jumpiness/false-calls.
 
     * convergence_mae_h: mean |cumulative_delta| over the final 25% of the window,
       in hours (lower = locks onto the true ~0 landing sooner/steadier).
     * jumpiness_h: mean |delta current_rate_delta| hour-to-hour, in hours.
     * false_calls: sign flips of current_rate_delta that revert within 6 hours.
+
+    Returns None when no hourly sample has a usable projection before the
+    nominal period or supplied reset ends, since there is nothing to replay.
     """
     deltas_cum = []
     deltas_cur = []
+    replay_seconds = period_seconds if reset_seconds is None else reset_seconds
     n = len(util_series)
     for t in range(1, n + 1):
         elapsed = t * _HOUR
         remaining = period_seconds - elapsed
-        if remaining <= 0:
+        if remaining <= 0 or elapsed >= replay_seconds:
             break
         util = util_series[t - 1]
         cum, cur = project_delta(
             hourly[:t], util, elapsed, remaining, period_seconds, params
         )
-        deltas_cum.append(0.0 if cum is None else cum)
+        if cum is None:
+            continue
+        deltas_cum.append(cum)
         deltas_cur.append(cur)
+
+    if not deltas_cum:
+        return None
 
     tail_start = int(0.75 * len(deltas_cum))
     tail = deltas_cum[tail_start:] or deltas_cum
@@ -222,7 +231,7 @@ def _aggregate_windows(windows, roots, period):
     """Score every candidate over every window that has spend.
 
     Returns (agg, skipped, failed_windows): agg maps candidate label -> summed
-    metrics + window count; skipped counts windows with no spend to normalize;
+    metrics + window count; skipped counts windows with no spend or no pre-reset observation;
     failed_windows lists (win_start, win_end) pairs whose walker call failed."""
     agg = {
         c["label"]: {
@@ -249,7 +258,12 @@ def _aggregate_windows(windows, roots, period):
                 k: candidate[k]
                 for k in ("estimator", "window_hours", "lambda", "warmup_seconds")
             }
-            metrics = score_candidate(hourly, util_series, period, params)
+            metrics = score_candidate(
+                hourly, util_series, period, params, win_end - win_start
+            )
+            if metrics is None:
+                skipped += 1
+                break
             bucket = agg[candidate["label"]]
             bucket["convergence_mae_h"] += metrics["convergence_mae_h"]
             bucket["jumpiness_h"] += metrics["jumpiness_h"]
@@ -315,7 +329,8 @@ def main(argv=None):
     scored = agg[_CANDIDATES[0]["label"]]["windows"]
     if scored == 0:
         print(
-            f"no windows with spend to score (skipped {skipped} zero-spend window(s))"
+            "no windows with spend and a pre-reset observation to score"
+            f" (skipped {skipped} window(s) with no spend or no observation)"
         )
         return 1
 
@@ -337,7 +352,7 @@ def main(argv=None):
     )
 
     if skipped:
-        print(f"# note: skipped {skipped} window(s) with no spend to normalize")
+        print(f"# note: skipped {skipped} window(s) with no spend or no observation")
     print("# CAVEAT: util is synthetic (dollar-normalized to 100%); rankings are")
     print("# relative-only. Reset boundaries are user-supplied; anomaly excluded.")
     print(_format_table(rows))

@@ -92,7 +92,10 @@ def _check_run_captured_basics(failures):
 
     with tempfile.TemporaryDirectory() as tmp:
         res = run_captured(
-            [*c, "import os; print(os.getcwd())"], timeout=_TIMEOUT, cwd=tmp
+            [*c, "import os; print(os.getcwd())"],
+            timeout=_TIMEOUT,
+            cwd=tmp,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
         if not os.path.samefile(res.stdout.strip(), tmp):
             failures.append(f"cwd= not honored: got {res.stdout.strip()!r}")
@@ -405,9 +408,26 @@ def _check_spawn_detached_explicit_stdio_and_env(failures):
         failures.append(f"spawn_detached forwarding failed: {kw!r}")
 
 
+def _check_decodes_child_output_as_utf8(failures):
+    # The child writes raw UTF-8 bytes (plus one invalid byte) regardless of the
+    # parent's locale, so a locale-default decode (cp1252 on Windows) mangles it.
+    script = (
+        "import sys;"
+        "sys.stdout.buffer.write(bytes.fromhex('636166c3a920e29883ff'));"
+        "sys.stderr.buffer.write(bytes.fromhex('c3bc626572'))"
+    )
+    result = run_captured([_PY, "-c", script], timeout=_TIMEOUT)
+    expected_stdout = "caf" + chr(0xE9) + " " + chr(0x2603) + chr(0xFFFD)
+    if result.stdout != expected_stdout:
+        failures.append(f"run_captured stdout not decoded as utf-8: {result.stdout!r}")
+    if result.stderr != chr(0xFC) + "ber":
+        failures.append(f"run_captured stderr not decoded as utf-8: {result.stderr!r}")
+
+
 def main():
     failures = []
     _check_run_captured_basics(failures)
+    _check_decodes_child_output_as_utf8(failures)
     _check_timeout_kills_child_and_raises(failures)
     _check_timeout_kills_grandchild(failures)
     _check_tree_kill(failures)

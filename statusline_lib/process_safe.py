@@ -6,7 +6,7 @@
 # dependency. Port fixes upstream first, then re-vendor with the new SHA --
 # do not diverge the two copies otherwise.
 #
-# Four intentional deviations from the upstream source: three to satisfy this
+# Five intentional deviations from the upstream source: three to satisfy this
 # repo's local gates, one feature port, all itemized below.
 # - the two `# pragma: no cover` markers on the defensive except branches are
 #   dropped, since this repo's coverage gate (AGENTS.md) runs with no
@@ -21,6 +21,10 @@
 #   ignore CREATE_NO_WINDOW alone, and without the extra layer the statusline's
 #   detached SWR refresh children flash a console on Windows. Upstream
 #   process_safe carries the same fix now -- reconcile on the next re-vendor.
+# - run_captured decodes the child's output as UTF-8 with errors="replace"
+#   instead of the locale default (cp1252 on Windows), which mangled non-ASCII
+#   output. Not yet ported upstream (agent-statusline#64): port it to
+#   schoen-lab's process_safe and re-vendor with the new SHA to reconcile.
 # - run_captured isolates the child in its own process group (new session on
 #   POSIX, CREATE_NEW_PROCESS_GROUP on Windows) and the timeout path kills the
 #   whole tree (_kill_process_tree: killpg / taskkill /T) rather than only the
@@ -193,6 +197,8 @@ def run_captured(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=text,
+        encoding="utf-8" if text else None,
+        errors="replace" if text else None,
         env=env,
         close_fds=True,
         **_captured_spawn_kwargs(),

@@ -22,7 +22,9 @@ Imports:
 """
 
 import os
+import threading
 import time
+from collections import OrderedDict
 
 from .base import sanitize_state_key
 from .base import state_dir as _resolve_state_dir
@@ -34,6 +36,11 @@ from .walker import _walker_subcommand
 # happen to share the same 2.5s value today, but they cache unrelated things
 # (beacon payloads vs. git refs) and may reasonably diverge later.
 _BEACON_LATEST_CACHE_TTL_SECONDS = 2.5
+# Keep recent failure deadlines in memory, separate from successful payloads.
+# Evict the oldest failure if many distinct session caches fail in one server.
+_MAX_RETRY_DEADLINES = 256
+_retry_deadlines: OrderedDict[str, float] = OrderedDict()
+_retry_lock = threading.Lock()
 
 
 def _beacon_latest_cache_path(session_id, state_dir=None):
@@ -44,24 +51,28 @@ def _beacon_latest_cache_path(session_id, state_dir=None):
 
 
 def _beacons_latest_cached(session_id, state_dir=None):
-    """Return the beacons-latest walker payload for `session_id` -- the
-    cache's raw value, stale included, never a synchronous walker call. A
-    fresh entry is served as-is; a stale or missing entry is served too
-    (None on a true miss, which format_beacon already treats as "hide the
-    column") and hands recomputation to the server's worker pool via
-    request_refresh."""
+    """Return the beacons-latest walker payload for `session_id`, stale
+    included, never a synchronous walker call. Cached ages advance by the
+    time on disk without modifying the cache bytes. A stale or missing entry
+    is served too (None on a true miss, which hides the column). A stale or
+    missing entry requests a worker refresh unless a recent failure is cooling down.
+    """
     path = _beacon_latest_cache_path(session_id, state_dir)
     cached = read_raw_cache(path)
+    data = None
     if cached is not None:
-        if (
-            time.time() - cached.get("cached_at_unix", 0)
-            < _BEACON_LATEST_CACHE_TTL_SECONDS
-        ):
-            return cached.get("data")
-        request_refresh("beacon-latest", session_id)
-        return cached.get("data")
-    request_refresh("beacon-latest", session_id)
-    return None
+        now = time.time()
+        cached_at = cached.get("cached_at_unix", 0)
+        data = cached.get("data")
+        if isinstance(data, dict) and data.get("age_seconds") is not None:
+            data = dict(data)
+            data["age_seconds"] += max(0, now - cached_at)
+        if now - cached_at < _BEACON_LATEST_CACHE_TTL_SECONDS:
+            return data
+    with _retry_lock:
+        if time.monotonic() >= _retry_deadlines.get(path, float("-inf")):
+            request_refresh("beacon-latest", session_id)
+    return data
 
 
 def refresh_beacon_latest_cache(session_id):
@@ -77,5 +88,15 @@ def refresh_beacon_latest_cache(session_id):
     data = _walker_subcommand(
         "beacons-latest", "--session-id", session_id, "--no-config"
     )
+    if data is None:
+        # Start the cooldown when the failed lookup finishes, without a disk write.
+        with _retry_lock:
+            _retry_deadlines[path] = time.monotonic() + _BEACON_LATEST_CACHE_TTL_SECONDS
+            _retry_deadlines.move_to_end(path)
+            if len(_retry_deadlines) > _MAX_RETRY_DEADLINES:
+                _retry_deadlines.popitem(last=False)
+        return None
     write_ttl_cache(path, {"data": data})
+    with _retry_lock:
+        _retry_deadlines.pop(path, None)
     return data

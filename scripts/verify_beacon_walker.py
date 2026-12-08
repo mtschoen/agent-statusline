@@ -22,6 +22,7 @@ import re
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -674,10 +675,9 @@ def _check_beacons_latest_walk_is_local_only(failures):
 def _check_beacons_latest_cache_hit_skips_spawn(failures, tmpdir):
     """Render-perf ratchet step 2+3 (PLAN.md): beacons-latest costs
     ~15-60ms/render, uncached. A cache hit within the TTL must not touch the
-    walker OR spawn a refresh, and must return the cached payload verbatim
-    (including a now-stale age_seconds -- acceptable, since the staleness
-    threshold that matters is beacon._BEACON_STALE_SECONDS, two orders of
-    magnitude looser). The cache is pre-seeded directly (fresh timestamp):
+    walker OR spawn a refresh. A payload without age_seconds is returned
+    verbatim; an age present in the payload advances with the cache's time on
+    disk. The cache is pre-seeded directly (fresh timestamp):
     _beacons_latest_cached never computes inline, so a first-ever read for a
     session with no prior entry is itself a miss, not a hit."""
     fresh_data = {"beacon": {"kind": "report", "eta_seconds": 90, "summary": "first"}}
@@ -802,6 +802,91 @@ def _check_refresh_beacon_latest_cache_writes(failures, tmpdir):
         )
 
 
+def _check_refresh_beacon_latest_cache_keeps_last_good(failures, tmpdir):
+    """A failed walker call (None) must not overwrite the last good payload,
+    and a cold failure must leave no cache file (renders no beacon)."""
+    good = {
+        "beacon": {"kind": "report", "eta_seconds": 120, "summary": "good"},
+        "age_seconds": 10,
+    }
+    original_env = os.environ.get("CLAUDE_STATE_DIR")
+    os.environ["CLAUDE_STATE_DIR"] = tmpdir
+    try:
+        path = _beacon_cache_mod._beacon_latest_cache_path("keep-session", tmpdir)
+        _beacon_cache_mod._walker_subcommand = lambda *args, **kw: good
+        _beacon_cache_mod.refresh_beacon_latest_cache("keep-session")
+        with open(path, "rb") as handle:
+            before = handle.read()
+        _beacon_cache_mod._walker_subcommand = lambda *args, **kw: None
+        with mock.patch.object(_beacon_cache_mod.time, "monotonic") as retry_clock:
+            retry_clock.return_value = 100.0
+            _beacon_cache_mod.refresh_beacon_latest_cache("keep-session")
+            _beacon_cache_mod.refresh_beacon_latest_cache("cold-session")
+            cold_path = _beacon_cache_mod._beacon_latest_cache_path(
+                "cold-session", tmpdir
+            )
+            if os.path.exists(cold_path):
+                failures.append("a cold failed refresh must not write a cache file")
+            with (
+                mock.patch.object(
+                    _beacon_cache_mod.time,
+                    "time",
+                    return_value=_beacon_cache_mod.time.time() + 600,
+                ),
+                mock.patch.object(_beacon_cache_mod, "request_refresh") as request,
+            ):
+                retry_clock.return_value = 102.0
+                rendered, _ = format_beacon("keep-session")
+                if _strip(rendered) != "⏱ stale 10m":
+                    failures.append("a retained reply must age across the stale cutoff")
+                if format_beacon("cold-session") != (None, None):
+                    failures.append("a cold failed refresh must hide the beacon")
+                if request.called:
+                    failures.append(
+                        "failed beacon lookups must not requeue within 2.5s"
+                    )
+                request.reset_mock()
+                retry_clock.return_value = 102.5
+                format_beacon("keep-session")
+                format_beacon("cold-session")
+                if request.call_args_list != [
+                    mock.call("beacon-latest", "keep-session"),
+                    mock.call("beacon-latest", "cold-session"),
+                ]:
+                    failures.append("failed beacon lookups must requeue after 2.5s")
+                request.reset_mock()
+                with mock.patch.object(_beacon_cache_mod, "_MAX_RETRY_DEADLINES", 2):
+                    retry_clock.return_value = 103.0
+                    _beacon_cache_mod.refresh_beacon_latest_cache("cold-session")
+                    _beacon_cache_mod.refresh_beacon_latest_cache("keep-session")
+                    _beacon_cache_mod.refresh_beacon_latest_cache("other-session")
+                format_beacon("keep-session")
+                format_beacon("cold-session")
+                if request.call_args_list != [
+                    mock.call("beacon-latest", "cold-session")
+                ]:
+                    failures.append("the oldest failure must give way at the retry cap")
+        with open(path, "rb") as handle:
+            after = handle.read()
+        if before != after:
+            failures.append("a failed refresh must leave the last good cache untouched")
+        cached = _beacon_cache_mod.read_raw_cache(path)
+        if cached is None:
+            failures.append("the retained cache must remain readable")
+        _beacon_cache_mod._walker_subcommand = lambda *args, **kw: {"beacon": None}
+        _beacon_cache_mod.refresh_beacon_latest_cache("keep-session")
+        cached = _beacon_cache_mod.read_raw_cache(path)
+        if cached is None:
+            failures.append("a successful no-beacon reply must leave a readable cache")
+        elif cached.get("data") != {"beacon": None}:
+            failures.append("a successful no-beacon reply must replace old data")
+    finally:
+        if original_env is None:
+            os.environ.pop("CLAUDE_STATE_DIR", None)
+        else:
+            os.environ["CLAUDE_STATE_DIR"] = original_env
+
+
 def _check_beacons_latest_cache_distinct_sessions(failures, tmpdir):
     """Two session ids rendering concurrently must not clobber each other's
     cache entry (each gets its own per-session file)."""
@@ -827,6 +912,8 @@ def _check_beacons_latest_cache_mechanics(failures):
                 _check_beacons_latest_cache_corrupt_file_degrades(failures, tmpdir)
             with tempfile.TemporaryDirectory(dir=base) as tmpdir:
                 _check_refresh_beacon_latest_cache_writes(failures, tmpdir)
+            with tempfile.TemporaryDirectory(dir=base) as tmpdir:
+                _check_refresh_beacon_latest_cache_keeps_last_good(failures, tmpdir)
             with tempfile.TemporaryDirectory(dir=base) as tmpdir:
                 _check_beacons_latest_cache_distinct_sessions(failures, tmpdir)
     finally:

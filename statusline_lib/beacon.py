@@ -163,8 +163,8 @@ def format_beacon(session_id):
     """Render the live beacon column for `session_id`.
 
     Returns (rendered_str | None, beacon_dict | None). None means the
-    column should be hidden (no session, no beacon, kind=end, or walker
-    unavailable). Stale beacons (>5 min old) render as "⏱ stale Nm" in
+    column should be hidden (no session, no usable beacon reply, or kind=end).
+    Stale beacons (>5 min old) render as "⏱ stale Nm" in
     red so the user can tell the agent has gone quiet on its own promise.
     """
     if not session_id:

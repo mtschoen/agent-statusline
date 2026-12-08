@@ -375,8 +375,9 @@ the last good hourly series is retained. With no cached series, the weekly
 needle and exhaustion clock are blank, the burn target uses its flat rate,
 and `wk:` still shows its cumulative `util / elapsed` projection.
 
-Progress-beacon lookups use `agent-walker beacons-latest` independently. If
-that lookup fails, the beacon can go blank even when it was previously cached.
+Progress-beacon lookups use `agent-walker beacons-latest` independently. A
+failed lookup retains the last successful reply; without one, there is no
+beacon to display.
 
 Then configure the statusline for the target CLI. The installer merges the
 platform's JSON or TOML configuration while preserving unrelated settings:

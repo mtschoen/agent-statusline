@@ -18,8 +18,9 @@ covers the present path.
 Nothing here starts, inspects or waits on a real process, and no check reads
 a clock. The stand-in is a fixed list of (pid, command line) pairs.
 
-Split out of scripts/verify_server_concurrency.py rather than appended to it:
-that script is 397 lines and the repository holds every file at or under 400.
+Split out of scripts/verify_server_concurrency.py rather than appended to it
+so these in-process checks stay separate from the live client-burst suite
+without growing that module further against the aislop file-size check.
 
 Run from anywhere; imports from agent-statusline by path.
 """

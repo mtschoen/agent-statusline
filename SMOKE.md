@@ -10,7 +10,7 @@ python scripts/verify_codex_install.py
 
 ## Bar
 
-Run the real installer with an isolated home. A custom footer must remain
+Run the real installer with an isolated home. A custom footer (status line, colors and terminal title) must remain
 byte-identical and the installer must report `already current`.
 
 ```powershell
@@ -20,10 +20,11 @@ try {
     $env:USERPROFILE = $smokeHome
     New-Item -ItemType Directory -Path "$smokeHome/.codex" | Out-Null
     $configuration = "$smokeHome/.codex/config.toml"
-    $customFooter = "[tui]`nstatus_line = ['context-remaining']`nstatus_line_use_colors = false`n"
+    $customFooter = "[tui]`nstatus_line = ['context-remaining']`nstatus_line_use_colors = false`nterminal_title = ['activity']`n"
     [System.IO.File]::WriteAllText($configuration, $customFooter)
-    python install.py --repo . --platform codex
+    $installOutput = python install.py --repo . --platform codex | Out-String
     if ($LASTEXITCODE -ne 0) { throw 'Installer failed' }
+    if ($installOutput -notmatch 'already current') { throw 'Not already current' }
     if ([System.IO.File]::ReadAllText($configuration) -cne $customFooter) {
         throw 'Custom footer changed'
     }

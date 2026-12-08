@@ -1,4 +1,4 @@
-"""Verify what the 2026-09-02 incident regression does when psutil is missing.
+"""Verify degraded concurrency outcomes without launching any clients.
 
 scripts/verify_server_concurrency.py counts processes to assert the incident's
 headline symptom cannot recur: no orphan interpreters, and never a second
@@ -27,8 +27,10 @@ Run from anywhere; imports from agent-statusline by path.
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import types
+from unittest.mock import Mock, patch
 
 # The scripts directory, so the script under test is importable. Importing it
 # is also what installs the isolated HOME and CLAUDE_STATE_DIR the whole server
@@ -165,10 +167,112 @@ def check_a_failure_is_reported_whichever_arm_is_live(failures):
             failures.append(f"{name}, a failing run exited {code}, expected 1")
 
 
+def _simulate_burst(burst_results, probe_reply, submissions=None):
+    cwds = ["cwd-0", "cwd-1", "cwd-2", "cwd-3"]
+    pool = Mock()
+    pool.peak_in_flight.return_value = 4
+    pool.worker_count.return_value = 4
+    recorded_submissions = submissions or [
+        ("git-ref", cwd, accepted) for cwd in cwds for accepted in (True, False)
+    ]
+    pool.submissions.side_effect = lambda: list(recorded_submissions)
+    context = types.SimpleNamespace(pool=pool, cwds=cwds)
+    release = Mock()
+    probe_before_release = []
+
+    @contextlib.contextmanager
+    def running_server(failures, runner):
+        runner("git-ref", "cwd-0")
+        yield context
+
+    def request_render(kind, payload, info):
+        probe_before_release.append(not release.set.called)
+        recorded_submissions.append(("git-ref", "cwd-0", False))
+        return probe_reply, False
+
+    with (
+        patch.multiple(
+            suite,
+            _running_server=running_server,
+            _run_clients_in_parallel=Mock(return_value=burst_results),
+            _expected_fallbacks=lambda context, count, cwd_count: ["fallback"] * count,
+            _wedged=lambda entered, count: True,
+            _count_server_processes=lambda context: 1,
+        ),
+        patch.multiple(
+            suite.statusline_client,
+            read_server_info=Mock(return_value={"port": 1}),
+            request_render=request_render,
+        ),
+        patch.object(suite.threading, "Event", return_value=release),
+    ):
+        failures = []
+        suite.check_fifty_concurrent_renders_leave_one_server(failures)
+    if (
+        release.wait.call_count != 1
+        or release.wait.call_args.args
+        or release.wait.call_args.kwargs
+    ):
+        failures.append("the refresher must wait for release without a timeout")
+    if probe_before_release != [True]:
+        failures.append("the probe must run exactly once before worker release")
+    return failures
+
+
+def check_burst_contention_requires_a_healthy_server(failures):
+    """An all-fallback burst needs a datagram reply, not cached client output."""
+    fallback = subprocess.CompletedProcess(["client"], 0, stdout="fallback")
+    corrupt = subprocess.CompletedProcess(["client"], 0, stdout="corrupt")
+    cases = (
+        ("all fall back, server recovers (issue 203)", fallback, "concurre opus", None),
+        (
+            "no datagram despite a fresh cached fallback",
+            fallback,
+            None,
+            "no renders received a server reply",
+        ),
+        (
+            "malformed datagram reply",
+            fallback,
+            "corrupt",
+            "no renders received a server reply",
+        ),
+        (
+            "corrupt burst output",
+            corrupt,
+            "concurre opus",
+            "produced unexpected output",
+        ),
+    )
+    for name, last_result, probe_reply, expected in cases:
+        results = _simulate_burst([fallback] * 49 + [last_result], probe_reply)
+        if expected is None and results:
+            failures.append(f"{name}: unexpected failures {results}")
+        elif expected is not None and not any(expected in result for result in results):
+            failures.append(f"{name}: expected {expected!r}, got {results}")
+
+
+def check_the_probe_cannot_supply_burst_telemetry(failures):
+    """A refusal submitted by the probe cannot repair a missing burst refusal."""
+    fallback = subprocess.CompletedProcess(["client"], 0, stdout="fallback")
+    submissions = [
+        ("git-ref", cwd, accepted)
+        for cwd in ("cwd-0", "cwd-1", "cwd-2", "cwd-3")
+        for accepted in ((True,) if cwd == "cwd-0" else (True, False))
+    ]
+    results = _simulate_burst([fallback] * 50, "concurre opus", submissions)
+    if not any("deduplication mismatch" in result for result in results):
+        failures.append(
+            f"a probe-supplied refusal hid missing burst telemetry: {results}"
+        )
+
+
 def check(failures):
     check_the_absent_arm_reports_a_skip(failures)
     check_the_present_arm_counts_a_second_server(failures)
     check_a_failure_is_reported_whichever_arm_is_live(failures)
+    check_burst_contention_requires_a_healthy_server(failures)
+    check_the_probe_cannot_supply_burst_telemetry(failures)
 
 
 def main():
@@ -178,7 +282,7 @@ def main():
         for failure in failures:
             print(f"FAIL: {failure}")
         sys.exit(1)
-    print("OK: a missing psutil is reported rather than passed over")
+    print("OK: missing psutil and burst contention are handled without hiding failures")
 
 
 if __name__ == "__main__":

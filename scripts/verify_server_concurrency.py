@@ -8,9 +8,8 @@ of: process creation was per render and per stale cache entry, so the count
 climbed for as long as the renders kept arriving.
 
 The slow refresher blocks on an Event this script controls, never on a sleep,
-and nothing here asserts on elapsed time. Every wait is bounded by a ceiling
-that only elapses when the thing waited for is never coming, and then the
-check fails instead of hanging the suite.
+and nothing here asserts on elapsed time. The scenario's finally releases that
+Event after the reply probe; client and semaphore waits keep failure ceilings.
 
 Nothing here may leave a server behind either, which is the same property the
 checks assert. The fixtures come from the server and client suites next door
@@ -56,6 +55,7 @@ from verify_server_requests import _REPO, _STATE_DIR, _claude_payload
 # Only now the repository root and the package.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import statusline_client
 from statusline_lib import server_jobs
 from statusline_lib.server_info import pid_is_alive
 
@@ -159,19 +159,22 @@ def check_fifty_concurrent_renders_leave_one_server(failures):
     def slow_runner(kind, argument):
         if kind == "git-ref":
             entered.release()
-            release.wait(timeout=_BLOCKED_JOB_TIMEOUT_SECONDS)
+            release.wait()
             return
         server_jobs.run_refresh(kind, argument)
 
     with _running_server(failures, runner=slow_runner) as context:
-        results = _run_clients_in_parallel(context, _RENDER_COUNT, _CWD_COUNT)
-        is_wedged = _wedged(entered, _CWD_COUNT)
-        alive = _count_server_processes(context)
-        peak = context.pool.peak_in_flight()
-        workers = context.pool.worker_count()
-        submissions = context.pool.submissions()
-        cwds = list(context.cwds)
-        release.set()
+        try:
+            results = _run_clients_in_parallel(context, _RENDER_COUNT, _CWD_COUNT)
+            is_wedged = _wedged(entered, _CWD_COUNT)
+            alive = _count_server_processes(context)
+            peak = context.pool.peak_in_flight()
+            workers = context.pool.worker_count()
+            submissions = context.pool.submissions()
+            cwds = list(context.cwds)
+            _check_burst_renders(context, results, failures)
+        finally:
+            release.set()
 
     if not is_wedged:
         failures.append(
@@ -216,35 +219,35 @@ def check_fifty_concurrent_renders_leave_one_server(failures):
             f"per-key accepted {accepted_by_key}, per-key refused {refused_by_key}"
         )
 
-    # Every burst line is either the client's own fallback or a server reply;
-    # anything else is a corrupted render. At the production timeout a
-    # fifty-way burst on a contended host legitimately falls back for most
-    # clients (interpreter start-up alone outruns the budget), so the burst
-    # only demands that the server answered someone. The no-fallback
-    # guarantee is check_renders_at_the_production_timeout_are_served below,
-    # where a render is not racing forty-nine siblings.
+
+def _check_burst_renders(context, results, failures):
     fallbacks = _expected_fallbacks(context, _RENDER_COUNT, _CWD_COUNT)
-    server_replies = 0
     fell_back = 0
     for index, (result, fallback) in enumerate(zip_strict(results, fallbacks)):
         output = result.stdout.strip()
         if output == fallback:
             fell_back += 1
-        elif _is_server_reply(output, index):
-            server_replies += 1
-        else:
+        elif not _is_server_reply(output, index):
             failures.append(f"render {index} produced unexpected output: {output!r}")
-    if server_replies == 0:
-        failures.append(
-            f"no renders received a server reply during the burst"
-            f" ({fell_back} of {_RENDER_COUNT} fell back)"
-        )
     blank = [result for result in results if not result.stdout.strip()]
     nonzero = [result for result in results if result.returncode != 0]
     if blank:
         failures.append(f"{len(blank)} of {_RENDER_COUNT} renders printed nothing")
     if nonzero:
         failures.append(f"{len(nonzero)} of {_RENDER_COUNT} renders exited non-zero")
+    if fell_back == _RENDER_COUNT and not blank and not nonzero:
+        # A contended burst can exhaust every client's production timeout.
+        # Check the same server without the competing clients while its workers
+        # are still blocked, without counting the probe in the burst telemetry.
+        info = statusline_client.read_server_info(statusline_client.server_info_path())
+        reply, _ = statusline_client.request_render(
+            _CLIENT_KIND, _payload(context, 0), info
+        )
+        if reply is None or not _is_server_reply(reply.strip(), 0):
+            failures.append(
+                "no renders received a server reply during the burst and "
+                f"the serial probe received no valid reply (output {reply!r})"
+            )
 
 
 def _is_server_reply(output, index):

@@ -1,15 +1,15 @@
 # agent-statusline - Test Report
 
-`2026-12-08T00:18:37-05:00`
+`2026-12-08T06:19:58-05:00`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort for existing advisory findings; hard gates held |
-| **Tests** | 107/107 passed on Linux with coverage; 107/107 passed on Linux with CPython 3.9.25 |
-| **Git** | `7ed6ed3` (`fix/issue-181-keep-good-beacon`, working tree) |
+| **Tests** | 109/109 passed on Linux with coverage |
+| **Git** | `ebea035` (`fix/issue-203-concurrency-verifier`, working tree) |
 | **Coverage** | 4838/4838 statements (100%), 0 uncovered, 0 exclusion annotations |
-| **Lint** | Ruff: 0 findings; aislop: 0 errors, 21 warnings (94/100 over 199 files), 3 existing suppressions; ShellCheck: 0 findings; informational Pyright: 137 existing errors, 2 warnings (0 on changed lines) |
+| **Lint** | Ruff: 0 findings; aislop: 0 errors, 21 warnings (94/100 over 202 files), 3 existing suppressions |
 | **Dependencies** | npm audit: 0 findings |
 
 ## Commands

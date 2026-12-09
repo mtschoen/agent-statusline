@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 # The scripts directory, so the server suites next door are importable.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -59,6 +60,12 @@ _PLATFORMS = ("claude", "qwen", "kimi", "antigravity")
 
 # The prefs key the client's receive timeout is retuned through.
 _TIMEOUT_PREFERENCE = "STATUSLINE_CLIENT_TIMEOUT_MS"
+
+# Receive timeout for clients of a server that answers. The client's 150 ms
+# default is a production budget these checks do not measure; a loaded Windows
+# CI host can answer later and fail them for a scheduling reason (issue 204).
+# A ceiling only: a healthy exchange returns as soon as the reply lands.
+_LIVE_REPLY_TIMEOUT_MILLISECONDS = "10000"
 
 # Every subprocess.run below decodes the same way the real client does: a
 # rendered glyph must degrade to "?" on a cp1252 console rather than crash
@@ -105,8 +112,13 @@ def _running_server(failures, reply=None):
         server._render_claude = _fixed_render(reply)
     port = server.bind()
     thread = _serving(server)
+    context = _Context(server, port)
+    # Through the environment: the isolated home has no prefs file to win.
+    context.environment = _client_environment(
+        **{_TIMEOUT_PREFERENCE: _LIVE_REPLY_TIMEOUT_MILLISECONDS}
+    )
     try:
-        yield _Context(server, port)
+        yield context
     finally:
         _stop(server, port, thread, failures)
 
@@ -171,6 +183,30 @@ def check_the_client_prints_the_reply_verbatim(failures):
         result = _run_client(context, "claude", _claude_payload())
     if result.stdout != "line one\nline two":
         failures.append(f"reply was not printed verbatim: {result.stdout!r}")
+
+
+# Past the client's 150 ms default, far below _LIVE_REPLY_TIMEOUT_MILLISECONDS;
+# nothing asserts on it.
+_STARVED_SERVER_DELAY_SECONDS = 0.5
+
+
+def check_a_reply_slower_than_the_production_budget_still_arrives(failures):
+    """A live-server check must not depend on the server answering inside the
+    client's production budget: a starved server thread answers late."""
+    marker = "SLOW-LIVE-REPLY"
+
+    def starved_render(_payload):
+        time.sleep(_STARVED_SERVER_DELAY_SECONDS)
+        return marker
+
+    with _running_server(failures) as context:
+        context.server._render_claude = starved_render
+        result = _run_client(context, "claude", _claude_payload())
+    if result.stdout != marker:
+        failures.append(
+            f"a reply slower than the client's default timeout was not awaited"
+            f" (fell back instead?): {result.stdout!r}"
+        )
 
 
 def check_an_empty_reply_prints_nothing(failures):
@@ -378,6 +414,7 @@ def check(failures):
     check_a_live_server_answers_the_client(failures)
     check_the_client_prints_the_reply_verbatim(failures)
     check_an_empty_reply_prints_nothing(failures)
+    check_a_reply_slower_than_the_production_budget_still_arrives(failures)
     check_the_subagent_kind_round_trips(failures)
     check_every_entry_point_reaches_a_live_server(failures)
     check_the_client_resolves_the_same_directories_as_the_package(failures)

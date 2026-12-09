@@ -130,9 +130,18 @@ nudge, not a burst on every tool call of a parallel batch.
 Both hooks get the latest beacon by shelling out to
 `agent-walker beacons-latest --session-id <id>`, which returns
 `{"beacon": {"kind": "begin"|"report"|"end", ...}, "age_seconds": N}`
-(or nothing, if no beacon is visible yet). That call is wrapped in
-`|| true`, so a missing, unreachable, or erroring agent-walker never
-crashes either hook. The two hooks degrade differently, though, and
+(or nothing, if no beacon is visible yet). A missing, unreachable, or
+erroring agent-walker never crashes either hook. In
+`hooks/prompt-reminder.sh`, which runs on every owner prompt, the call
+has a two-second TERM deadline from `timeout 2`; output from a lookup
+that timed out or failed is discarded. A walker that ignores TERM can
+still block the hook until the harness's own limit. The deadline needs
+GNU-compatible `timeout`
+(coreutils on Linux and macOS, Git for Windows' `usr/bin/timeout` under
+Git Bash). If the `timeout` first on the hook's PATH does not identify
+itself as GNU coreutils (Windows' own `timeout.exe` does not), the hook
+skips the lookup altogether, so the reminder can repeat on every prompt.
+The two hooks degrade differently, though, and
 only one of them is a plain no-op:
 
 - `hooks/recency-nudge.sh` treats an empty result as "nothing to
@@ -149,7 +158,7 @@ There is no other fallback for either hook beyond these two behaviors.
 
 The `jq` calls that parse agent-walker's output are not wrapped the
 same way. Both scripts run under `set -euo pipefail`
-(`hooks/prompt-reminder.sh` lines 14, 23, 35; `hooks/recency-nudge.sh`
+(`hooks/prompt-reminder.sh` lines 16, 19, 25, 43, 55; `hooks/recency-nudge.sh`
 lines 29, 159, 160, 167, 189, 205), so a missing `jq` is a hard hook error
 in either hook: the script exits non-zero instead of emitting `{}`,
 and Claude Code surfaces that as a failed hook rather than a quiet

@@ -29,7 +29,15 @@ if [[ "$prompt" == '<task-notification>'* || "$prompt" == 'Another Claude sessio
     exit 0
 fi
 
-walker_out="$(agent-walker beacons-latest --session-id "$session_id" 2>/dev/null || true)"
+# The lookup has a two-second TERM deadline. A walker that ignores TERM can
+# still block until the harness's own limit. Only a successful lookup's stdout
+# is parsed; a timeout, an error, or a missing GNU-compatible `timeout` all
+# mean "no beacon known", which reminds. Check the version text: Windows'
+# timeout.exe can exit zero while rejecting GNU options.
+walker_out=""
+if timeout --version 2>/dev/null | grep -q 'GNU coreutils'; then
+    walker_out="$(timeout 2 agent-walker beacons-latest --session-id "$session_id" 2>/dev/null)" || walker_out=""
+fi
 beacon_kind=""
 if [[ -n "$walker_out" ]]; then
     beacon_kind="$(printf '%s' "$walker_out" | jq -r '.beacon.kind // empty')"

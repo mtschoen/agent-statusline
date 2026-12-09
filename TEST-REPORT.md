@@ -1,15 +1,15 @@
 # agent-statusline - Test Report
 
-`2026-12-08T06:19:58-05:00`
+`2026-12-09T00:38:28-08:00`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort for existing advisory findings; hard gates held |
-| **Tests** | 109/109 passed on Linux with coverage |
-| **Git** | `ebea035` (`fix/issue-203-concurrency-verifier`, working tree) |
+| **Tests** | 109/109 verifier scripts exited zero on Linux with coverage and on Python 3.9 (optional psutil assertions skipped on 3.9) |
+| **Git** | `13c324e` with working-tree verifier fix |
 | **Coverage** | 4838/4838 statements (100%), 0 uncovered, 0 exclusion annotations |
-| **Lint** | Ruff: 0 findings; aislop: 0 errors, 21 warnings (94/100 over 202 files), 3 existing suppressions |
+| **Lint** | Ruff and ShellCheck: 0 findings; advisory Pyright: 135 pre-existing errors; aislop: 0 errors, 20 warnings (95/100 over 202 files), 3 existing suppressions |
 | **Dependencies** | npm audit: 0 findings |
 
 ## Commands

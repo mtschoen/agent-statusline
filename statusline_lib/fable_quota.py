@@ -40,11 +40,8 @@ work machines on unrelated networks -- silently issued HTTP requests to a
 stranger's box and rendered that fleet's quota figure. Unset means the field
 is simply off.
 
-(A previous revision also consulted `schoen_fleet.get_host("llamabox")`. That
-was dead code -- `schoen_fleet` exposes no `get_host` -- and it hard-coded the
-same hostname it was meant to indirect away from. If fleet-aware resolution is
-wanted later, look the dashboard up by ROLE, e.g. a `quota_src` role resolved
-through `schoen_fleet`'s `RoleRecord`/`HostRegistry`, never by host name.)
+If fleet-aware resolution is wanted later, look the dashboard up by ROLE (a
+`quota_src` role via `schoen_fleet`'s `HostRegistry`), never by host name.
 """
 
 import contextlib
@@ -59,6 +56,7 @@ from datetime import datetime
 from .base import app_dir, color_high_bad
 from .pace import _project_pace
 from .prefs import pref, pref_bool
+from .quota_history import FABLE_POOL, record_sample
 from .server_jobs import request_refresh
 from .ttlcache import read_raw_cache, write_ttl_cache
 
@@ -340,13 +338,12 @@ def refresh_fable_quota_cache(rate_limits):
     """Worker-pool recompute for server_jobs.py's 'fable-quota' kind.
     POSTs the session's rate_limits (falsy when unavailable) to the quota
     dashboard's observed endpoint and updates the local TTL cache from the
-    response. Falls back to the legacy GET route when the observed endpoint
-    is missing (an older, not-yet-upgraded dashboard). Runs on the server's
-    worker pool, so network latency never blocks a render. Unreachable
-    endpoint or malformed responses are negative-cached under
-    _QUOTA_FAILURE_TTL_SECONDS so off-fleet machines do not request a fresh
-    refresh on every render; the last good value is preserved so the field
-    keeps serving stale data through transient dashboard failures."""
+    response, falling back to the legacy GET route on an older dashboard.
+    Each good reading also feeds quota_history (pool "fable") so a mid-window
+    counter reset moves the pace's starting point. Unreachable endpoint or
+    malformed responses are negative-cached under _QUOTA_FAILURE_TTL_SECONDS;
+    the last good value is preserved so the field serves stale data through
+    transient dashboard failures."""
     host = _dashboard_host()
     if host is None or host.strip().lower() in _DISABLED_VALUES:
         return
@@ -366,11 +363,17 @@ def refresh_fable_quota_cache(rate_limits):
     if used_pct is None:
         _write_failure_cache()
         return
+    start = None
+    if resets_at_unix is not None:
+        start = record_sample(
+            FABLE_POOL, "dashboard", used_pct, resets_at_unix, _now_unix()
+        )
     write_ttl_cache(
         _quota_cache_path(),
         {
             "used_percentage": used_pct,
             "resets_at_unix": resets_at_unix,
+            "effective_start_unix": start,
             "failed": False,
         },
     )
@@ -415,7 +418,12 @@ def format_fable_quota(rate_limits=None, show_pace=True):
         return ""
     resets_at_unix = entry.get("resets_at_unix")
     pace_part = (
-        _project_pace(util, resets_at_unix, _WEEK_SECONDS)
+        _project_pace(
+            util,
+            resets_at_unix,
+            _WEEK_SECONDS,
+            effective_start=entry.get("effective_start_unix"),
+        )
         if show_pace and resets_at_unix
         else ""
     )

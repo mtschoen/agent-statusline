@@ -114,13 +114,19 @@ def project_delta(hourly_burn, util, elapsed, remaining, period_seconds, params=
     `current_rate_delta` is None when calibration is degenerate (no $ in window).
     Both deltas are scaled by the day-1 prior k = min(1, elapsed/warmup_seconds).
     Returns (None, None) on degenerate inputs (util<=0, non-positive elapsed/remaining).
+    `elapsed` is the time since the effective start of the usage being measured
+    (the window start, or a mid-window reset the caller detected) and
+    `hourly_burn` covers that same span. The cumulative delta is
+    100 * elapsed / util - elapsed - remaining, which equals the classic
+    100 * elapsed / util - period_seconds whenever elapsed + remaining ==
+    period_seconds; `period_seconds` is accepted for signature compatibility.
     params may be a partial dict; missing keys fall back to DEFAULT_PARAMS.
     """
     params = {**DEFAULT_PARAMS, **(params or {})}
     if util is None or util <= 0 or elapsed <= 0 or remaining <= 0:
         return None, None
 
-    cumulative_delta = 100.0 * elapsed / util - period_seconds
+    cumulative_delta = 100.0 * elapsed / util - elapsed - remaining
 
     current_rate_delta = None
     window_dollars = sum(hourly_burn) if hourly_burn else 0.0

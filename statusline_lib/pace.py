@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, timezone
 
+from . import quota_history as history
 from .agy_transcript import antigravity_brain_roots
 from .base import GREEN, RESET, app_dir, color_high_bad, ramp_color_for
 from .prefs import pref
@@ -29,8 +30,7 @@ def _now_unix():
 
 _PACE_CACHE_TTL_SECONDS = 15  # 15s: a spend spike becomes visible quickly
 # v2: multi-entry ({win_start: {computed_at_unix, hourly}}), so distinct quota
-# windows (5h vs weekly) don't evict each other - same shape as burnrate's
-# spend cache. v1 was single-slot and is abandoned in place.
+# windows (5h vs weekly) don't evict each other.
 _PACE_HOURLY_CACHE_PATH = os.path.join(
     app_dir(), ".statusline-pace-hourly-cache-v2.json"
 )
@@ -106,8 +106,7 @@ def _read_hourly_entries():
         return {}
     if not isinstance(entries, dict):
         return {}
-    # Non-dict values (a torn write, or a stray v1-format scalar) read as
-    # absent rather than crashing the render.
+    # Non-dict values (a torn write, a stray v1 scalar) read as absent.
     return {key: entry for key, entry in entries.items() if isinstance(entry, dict)}
 
 
@@ -183,23 +182,31 @@ def _rate_arrow(cumulative_delta, current_rate_delta, warn_threshold):
     return f"{_delta_color(current_rate_delta, warn_threshold)}{direction}{RESET}"
 
 
-def _weekly_deltas(util, resets_at_unix, period_seconds, pool=None):
+def _weekly_deltas(util, resets_at_unix, period_seconds, pool=None, source=None):
     """(cumulative_delta, current_rate_delta, warn_threshold, elapsed) for the
     weekly window, or None when there isn't enough data. Deltas are seconds vs
-    reset (positive = surplus). Shared by the wk: number and the relocated needle.
+    reset (positive = surplus), measured from a recorded mid-window counter
+    reset when there is one. Shared by the wk: number and the needle.
     """
     if util is None or util <= 0 or not resets_at_unix:
         return None
-    reset_dt = datetime.fromtimestamp(resets_at_unix, tz=timezone.utc)
-    remaining = (
-        reset_dt - datetime.fromtimestamp(_now_unix(), tz=timezone.utc)
-    ).total_seconds()
-    elapsed = period_seconds - remaining
+    start = history.effective_window_start(
+        history.WEEKLY_POOL if source is not None else None,
+        resets_at_unix,
+        period_seconds,
+        source,
+    )
+    if start is None:
+        return None
+    now = _now_unix()
+    elapsed, remaining = now - start, resets_at_unix - now
     if elapsed <= 0 or remaining <= 0:
         return None
     warn_threshold = 0.05 * period_seconds
     win_start = resets_at_unix - period_seconds
-    hourly = _pace_hourly_cached(win_start, pool)
+    hourly = history.post_reset_hourly(
+        _pace_hourly_cached(win_start, pool), win_start, start
+    )
     cumulative_delta, current_rate_delta = project_delta(
         hourly, util, elapsed, remaining, period_seconds
     )
@@ -214,13 +221,15 @@ def weekly_needle(rate_limits):
 
     STATUSLINE_VERBOSE_PACE renders both numeric deltas instead of the glyph.
     """
-    # Best-effort: malformed rate_limits degrades to no needle, not a raise
-    # (same guard _project_pace kept around this computation before it moved here).
     try:
         rl = rate_limits or {}
         w = rl.get("seven_day") or {}
         deltas = _weekly_deltas(
-            w.get("used_percentage"), w.get("resets_at"), 7 * 86400, w.get("pool")
+            w.get("used_percentage"),
+            w.get("resets_at"),
+            7 * 86400,
+            w.get("pool"),
+            w.get("source"),
         )
         if deltas is None:
             return ""
@@ -243,11 +252,9 @@ def weekly_needle(rate_limits):
         return ""
 
 
-# Below this weekly-quota utilization the util/$ calibration is too noisy to
-# trust (a tiny denominator early in the window inflates the projected quota), so
-# the adaptive target falls back to the flat default rather than emitting a wild
-# number. The needle guards the same early-window noise with its warmup prior
-# (see project.project_delta).
+# Below this weekly utilization the util/$ calibration is too noisy to trust, so
+# the adaptive target falls back to the flat default (the needle guards the same
+# early-window noise with its warmup prior, see project.project_delta).
 _WEEKLY_TARGET_MIN_UTIL_PCT = 1.0
 
 
@@ -256,19 +263,14 @@ def weekly_sustainable_rate(rate_limits):
 
     The "rate you can sustain from now to land exactly on your weekly quota at
     reset": remaining quota dollars over the time left in the window. The quota's
-    dollar size is calibrated from the window's own util/$ ratio -- util% of the
-    weekly quota corresponds to the funny-money $ actually burned in the window so
-    far (the same calibration project_delta uses to turn $/h into %/h). Reuses the
-    15s-cached hourly series, so on a subscription render where weekly_needle has
-    already walked the window this is a cache hit, not a second walk.
+    dollar size is calibrated from util% over the funny-money $ burned since the
+    window opened or its counter was last reset (the calibration project_delta
+    uses). Reuses the 15s-cached hourly series, so this is normally a cache hit.
 
     Returns None (caller falls back to the flat default) when there is no weekly
     quota, utilization is below the noise floor or at/over 100%, the reset is
-    already past, or the window holds no spend to calibrate against.
-
-    Best-effort like its siblings weekly_needle/weekly_exhaustion: malformed
-    rate_limits (e.g. a non-numeric resets_at) degrades to None rather than
-    raising into the render path.
+    already past, or the window holds no spend to calibrate against. Malformed
+    rate_limits degrade to None rather than raising into the render path.
     """
     try:
         rl = rate_limits or {}
@@ -281,7 +283,17 @@ def weekly_sustainable_rate(rate_limits):
         if remaining <= 0:
             return None
         win_start = resets_at - 7 * 86400
-        hourly = _pace_hourly_cached(win_start, w.get("pool"))
+        start = history.effective_window_start(
+            history.WEEKLY_POOL if w.get("source") is not None else None,
+            resets_at,
+            7 * 86400,
+            w.get("source"),
+        )
+        if start is None:
+            return None
+        hourly = history.post_reset_hourly(
+            _pace_hourly_cached(win_start, w.get("pool")), win_start, start
+        )
         window_spend = sum(hourly) if hourly else 0.0
         if window_spend <= 0:
             return None
@@ -334,27 +346,36 @@ def weekly_exhaustion(rate_limits):
         resets_at = w.get("resets_at")
         if util is None or util <= _WEEKLY_EXHAUSTION_MIN_UTIL_PCT or not resets_at:
             return ""
-        deltas = _weekly_deltas(util, resets_at, 7 * 86400, w.get("pool"))
+        deltas = _weekly_deltas(
+            util, resets_at, 7 * 86400, w.get("pool"), w.get("source")
+        )
         if deltas is None:
             return ""
         _cumulative, current_rate_delta, _warn_threshold, _elapsed = deltas
         if current_rate_delta is None or current_rate_delta >= 0:
-            # No live-rate calibration, or the forecast lands at/after reset
-            # (you make it to the window reset -- not going to run out).
+            # No live-rate calibration, or the forecast lands at/after reset.
             return ""
         exhaustion_unix = resets_at + current_rate_delta
-        # Same hue as line 2's weekly quota %: ramp_color_for(util, 75, 90)
-        # mirrors format_quota's color_high_bad(util, 75, 90). This field only
-        # shows past 90%, so it tracks that number into solid red.
+        # Same hue as line 2's weekly quota % (format_quota's color_high_bad).
         color = ramp_color_for(util, 75, 90)
         return f"{color}wk 100% ~{_fmt_local_clock(exhaustion_unix)}{RESET}"
     except Exception:
         return ""
 
 
-def _project_pace(util, resets_at_unix, period_seconds, use_trailing=False, pool=None):
+def _project_pace(
+    util,
+    resets_at_unix,
+    period_seconds,
+    use_trailing=False,
+    pool=None,
+    effective_start=None,
+    source=None,
+):
     """Returns ' <+-Hh>' (colored cumulative pace) or '' if not enough data.
 
+    `effective_start` is the start published with a non-trailing quota sample;
+    `pool` is the walker quota pool.
     The current-rate arrow and on-target glyph belong to the burn-rate field
     (pace.weekly_needle). This function renders only the cumulative-pace
     number, for both the 5h and the weekly window.
@@ -363,17 +384,21 @@ def _project_pace(util, resets_at_unix, period_seconds, use_trailing=False, pool
         return ""
     try:
         if not use_trailing:
-            reset_dt = datetime.fromtimestamp(resets_at_unix, tz=timezone.utc)
-            remaining = (
-                reset_dt - datetime.fromtimestamp(_now_unix(), tz=timezone.utc)
-            ).total_seconds()
-            elapsed = period_seconds - remaining
+            window_start = resets_at_unix - period_seconds
+            start = window_start
+            if (
+                isinstance(effective_start, (int, float))
+                and window_start <= effective_start < resets_at_unix
+            ):
+                start = effective_start
+            now = _now_unix()
+            elapsed, remaining = now - start, resets_at_unix - now
             if elapsed <= 0 or remaining <= 0:
                 return ""
             warn_threshold = 0.05 * period_seconds
-            delta = 100.0 * elapsed / util - period_seconds
+            delta = 100.0 * elapsed / util - elapsed - remaining
             return f" {_fmt_delta(delta, warn_threshold)}"
-        deltas = _weekly_deltas(util, resets_at_unix, period_seconds, pool)
+        deltas = _weekly_deltas(util, resets_at_unix, period_seconds, pool, source)
         if deltas is None:
             return ""
         cumulative_delta, _current, warn_threshold, _elapsed = deltas
@@ -401,7 +426,12 @@ def format_quota(rate_limits, show_pace=True):
         pct_part = color_high_bad(util, 75, 90)
         proj_part = (
             _project_pace(
-                util, w.get("resets_at"), period_seconds, use_trailing, w.get("pool")
+                util,
+                w.get("resets_at"),
+                period_seconds,
+                use_trailing,
+                w.get("pool"),
+                source=w.get("source"),
             )
             if show_pace
             else ""

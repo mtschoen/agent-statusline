@@ -48,6 +48,7 @@ from statusline_lib.agy_transcript import resolve_agy_transcript_path
 from statusline_lib.badge import ctx_window_for_model
 from statusline_lib.beacon import _find_session_jsonl
 from statusline_lib.gitref import _git_ref_raw_cached
+from statusline_lib.quota_history import record_weekly_rate_limits
 from statusline_lib.render_line2 import Line2Inputs, hide_cost, render_line2
 from statusline_lib.rendertimer import format_render_suffix
 from statusline_lib.utilization_log import capture_utilization_samples
@@ -326,6 +327,12 @@ def render_claude_statusline(
         else (agy_quota_to_utilization_windows(agy_quota) if is_agy else None)
     )
     capture_utilization_samples(sample_windows, now)
+    record_weekly_rate_limits(rate_limits, session_id, now)
+    if rate_limits and session_id and isinstance(rate_limits.get("seven_day"), dict):
+        effective_rate_limits = {
+            **rate_limits,
+            "seven_day": {**rate_limits["seven_day"], "source": str(session_id)},
+        }
     day_budget_summary = format_day_budget(effective_rate_limits)
 
     # Antigravity CLI carries terminal width in the payload (no $COLUMNS env
@@ -363,6 +370,7 @@ def render_claude_statusline(
         agy_quota=payload.get("quota"),
         current_usage=current_usage,
         is_agy=is_agy,
+        pace_rate_limits=effective_rate_limits if rate_limits else None,
     )
     flags = resolve_flags(lambda f: render_line2(f, line2_inputs), terminal_width_hint)
     line2 = render_line2(flags, line2_inputs)

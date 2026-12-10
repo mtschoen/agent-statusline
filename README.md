@@ -155,6 +155,22 @@ identity); fields are omitted when their data isn't available:
   still renders its cumulative `util / elapsed` delta). The series is cached
   to `~/.claude/.statusline-pace-hourly-cache-v2.json` with a 15s TTL.
 
+  When the provider zeroes a usage counter mid-window while the reset time
+  stays the same, pace is measured from the moment the drop was seen, not from
+  the window start, and the current-rate calibration counts only post-reset
+  spend (the hour straddling the drop is excluded). The
+  weekly pool and the Fable pool each keep a small history in
+  `~/.claude/.statusline-quota-history.json`: the window's reset time, the
+  highest utilization since the last reset, and the last value each source
+  (a session id, or the dashboard for Fable) reported. The first same-window
+  reset needs a drop of at least two points in a known source's own value.
+  Later drops also require a source already confirmed after the last reset and
+  a reading at least two points below the pool high-water mark. Until a stale
+  or new session changes its reading, it shows the raw weekly percentage but
+  no weekly forecast or adaptive burn target. Only a later future deadline
+  starts a new history; earlier or already-past deadlines are ignored. Fable
+  caches its displayed percentage and pace start together.
+
   The trailing-24h current-rate estimator was chosen empirically: a backtest
   (`scripts/backtest_pace.py`) replays candidate estimators against
   reconstructed historical windows, and trailing-24h was by far the most stable

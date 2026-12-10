@@ -65,6 +65,8 @@ class Line2Inputs(NamedTuple):
     # see render_line2 for why this must be an explicit identity check, not
     # "the transcript walk found nothing".
     is_agy: bool = False
+    # Local pace context; refresh jobs receive only the original rate_limits.
+    pace_rate_limits: dict | None = None
 
 
 def render_line2(flags, inputs):
@@ -125,9 +127,10 @@ def render_line2(flags, inputs):
         walk["ttl_wasted"],
         show_wasted=flags["ttl_wasted"] and money,
     )
+    pace_rate_limits = inputs.pace_rate_limits or inputs.rate_limits
     quota_summary = (
-        format_quota(inputs.rate_limits, show_pace=flags["quota_pace"])
-        if inputs.rate_limits
+        format_quota(pace_rate_limits, show_pace=flags["quota_pace"])
+        if pace_rate_limits
         else format_agy_quota(inputs.agy_quota, show_pace=flags["quota_pace"])
     )
     agy_rate_limits = (
@@ -135,7 +138,7 @@ def render_line2(flags, inputs):
         if inputs.is_agy and not inputs.rate_limits
         else None
     )
-    effective_rate_limits = inputs.rate_limits or agy_rate_limits
+    effective_rate_limits = pace_rate_limits or agy_rate_limits
     # Anthropic's subscription-scoped Fable pool does not apply to Antigravity.
     fable_summary = (
         format_fable_quota(inputs.rate_limits, show_pace=flags["quota_pace"])

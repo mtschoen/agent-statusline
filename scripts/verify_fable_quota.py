@@ -29,6 +29,7 @@ import time
 import types
 from datetime import datetime, timezone
 from typing import ClassVar
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import statusline_lib.fable_quota as fable_quota
@@ -53,6 +54,7 @@ from statusline_lib.render_claude import render_claude_statusline, transcript_pa
 from statusline_lib.server_jobs import request_refresh, run_refresh
 
 _HTTP_OK = 200
+_TEST_HOST = "testhost:8001"
 NOW = 1787227200.0
 RESET_AT_MIDWEEK = NOW + 3.5 * 86400
 RESET_AT_MIDWEEK_ISO = datetime.fromtimestamp(
@@ -412,7 +414,7 @@ def _check_format_fable_quota(failures):
         # A configured host is required for anything to render (see
         # _check_dashboard_host_resolution); the unconfigured case above
         # already covers the no-host path.
-        fx.set_env(STATUSLINE_FABLE_QUOTA_HOST="testhost:8001")
+        fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
         fx.write_cache(54.0, resets_at_unix=RESET_AT_MIDWEEK)
         out = format_fable_quota(show_pace=True)
         if "fable:" not in out or "54%" not in out:
@@ -441,7 +443,7 @@ def _check_format_fable_quota_cold_with_configured_host(failures):
     this one returns '' because _fable_quota_cached() itself misses."""
     spawned = []
     with _Fixture() as fx:
-        fx.set_env(STATUSLINE_FABLE_QUOTA_HOST="testhost:8001")
+        fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
         saved_spawn = fable_quota.request_refresh
         fable_quota.request_refresh = lambda kind, arg: spawned.append((kind, arg))
         try:
@@ -453,6 +455,59 @@ def _check_format_fable_quota_cold_with_configured_host(failures):
                 )
         finally:
             fable_quota.request_refresh = saved_spawn
+
+
+def _check_fable_pace_restarts_after_counter_reset(failures):
+    """The dashboard's weekly counter fell mid-window with the reset time
+    unchanged: pace is measured from that fall, not from the window start."""
+    reset_at = NOW + 53.5 * 3600
+    readings = iter([80.0, 3.0, 40.0])
+
+    def fake_post(_url, _rate_limits, timeout=2.0):
+        used = next(readings)
+        entry = {
+            "provider": "anthropic-sub",
+            "pool": "fable",
+            "windows": [
+                {
+                    "name": "seven_day",
+                    "headroom_fraction": 1 - used / 100.0,
+                    "resets_at": reset_at,
+                }
+            ],
+        }
+        return {"providers": [entry]}, False
+
+    saved_post = fable_quota._post_quota_observed
+    fable_quota._post_quota_observed = fake_post
+    try:
+        with _Fixture() as fx:
+            fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
+            fable_quota._now_unix = lambda: NOW - 50 * 3600
+            refresh_fable_quota_cache(None)
+            fable_quota._now_unix = lambda: NOW - 24 * 3600
+            pace._now_unix = lambda: fable_quota._now_unix() + 1
+            before = format_fable_quota()
+            with patch.object(fable_quota, "write_ttl_cache"):
+                refresh_fable_quota_cache(None)
+                during = format_fable_quota()
+            if "80%" not in before or during != before:
+                failures.append(
+                    f"unpublished refresh changed old Fable render: {before!r} -> {during!r}"
+                )
+            readings = iter([3.0, 40.0])
+            refresh_fable_quota_cache(None)
+            fable_quota._now_unix = lambda: NOW
+            pace._now_unix = lambda: NOW
+            refresh_fable_quota_cache(None)
+            out = format_fable_quota()
+            expected = f"{100 * 24 / 40 - 24 - 53.5:+.1f}h"
+            if expected not in out or "+118" in out:
+                failures.append(
+                    f"reset-aware fable pace should show {expected}: {out!r}"
+                )
+    finally:
+        fable_quota._post_quota_observed = saved_post
 
 
 def _check_refresh_with_unusable_host(failures):
@@ -808,7 +863,7 @@ def _check_swr_cache_mechanics(failures):
 
 def _check_adapter_integrations(failures):
     with _Fixture() as fx:
-        fx.set_env(STATUSLINE_FABLE_QUOTA_HOST="testhost:8001")
+        fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
         fx.write_cache(54.0, resets_at_unix=RESET_AT_MIDWEEK)
 
         _l1, qwen_l2 = render_qwen_statusline(
@@ -849,6 +904,22 @@ def _check_adapter_integrations(failures):
         if "fable:" not in output or "54%" not in output:
             failures.append("claude statusline missing fable")
 
+        limits = {"seven_day": {"used_percentage": 40.0, "resets_at": RESET_AT_MIDWEEK}}
+        with patch.object(fable_quota, "request_refresh") as refresh:
+            fx.write_cache(54.0, cached_at_unix=0)
+            for session in ("s1", "s2"):
+                payload = {
+                    **claude_payload,
+                    "session_id": session,
+                    "rate_limits": limits,
+                }
+                render_claude_statusline(payload, "/cwd", walk, NOW)
+        arguments = [call.args[1] for call in refresh.call_args_list]
+        if len(arguments) < 2 or any(argument != limits for argument in arguments):
+            failures.append(
+                f"Fable refresh needs the same raw limits for both sessions: {arguments!r}"
+            )
+
 
 def _check_refresher_dispatch(failures):
     calls = []
@@ -878,6 +949,7 @@ def main():
     _check_format_fable_quota(failures)
     _check_format_fable_quota_cold_with_configured_host(failures)
     _check_refresh_with_unusable_host(failures)
+    _check_fable_pace_restarts_after_counter_reset(failures)
     _check_fetch_and_refresh_with_http_server(failures)
     _check_failure_preserves_stale_value(failures)
     _check_observed_push_and_fallback(failures)

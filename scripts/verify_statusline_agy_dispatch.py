@@ -135,7 +135,13 @@ def _check_agy_quota_never_hides_hottest_5h_window(failures):
     out, exc = _run_main(_agy_payload(quota=quota))
     before, marker, after = out.partition("5h: ")
     five_hour, weekly_marker, weekly = after.partition("wk:")
-    if exc or not (marker and weekly_marker and "95%" in five_hour and "96%" in weekly):
+    if exc or not (
+        marker
+        and weekly_marker
+        and "95%" in five_hour
+        and "96%" in weekly
+        and "(3p)" in weekly
+    ):
         failures.append(
             f"expected 95% Gemini and 96% 3p: {before}{marker}{after}, {exc!r}"
         )

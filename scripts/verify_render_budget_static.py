@@ -26,10 +26,10 @@ One datagram. Exactly one socket send and one receive, each inside the one
 function allowed to make it, and neither inside a loop. A client that retries,
 polls, or fans out is a client that can block.
 
-The live end-to-end benchmark against a real server lives next door in
-verify_render_budget.py, which imports and runs everything here as well, so
-either file alone is a complete verdict on the invariant. The split is for the
-400-line file gate, not a change of scope.
+The live end-to-end wall-clock benchmark against a real server lives next door
+in benchmark_render_budget.py, which is run manually on a quiet box rather than
+in CI. It imports and runs everything here as well, while this file runs in
+every CI job.
 
 Run from anywhere: this file scans by path and imports nothing from the
 package, so it can be imported before a suite has installed its own isolated

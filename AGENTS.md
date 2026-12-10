@@ -188,12 +188,16 @@ receive on its hot path; and every subprocess call reachable from
 pace-hourly refresh (`pace._walk_pace_hourly`, called only from
 `refresh_pace_hourly_cache` on the worker pool, which no render waits on): it
 may take up to 30s, a fixed-spelling exemption in
-`scripts/_render_budget_exemptions.py`. `scripts/verify_render_budget.py`
-imports and runs those static checks as well as measuring a live server round
-trip (a real server on a random port, a real client subprocess, the median of
-nine runs, the better of three attempts), which must beat a 200ms budget,
-overridable via `STATUSLINE_TEST_CLIENT_BUDGET_MS` and measured at roughly
-40ms on the development machine. `scripts/verify_server_concurrency.py`
+`scripts/_render_budget_exemptions.py`. CI runs
+`scripts/verify_render_budget_static.py` and
+`scripts/verify_render_budget_static_regressions.py` on every run; the live
+end-to-end wall-clock benchmark lives in `scripts/benchmark_render_budget.py`
+and is run manually on a quiet box (`python scripts/benchmark_render_budget.py`).
+It imports and runs those static checks as well as measuring a live server
+round trip (a real server on a random port, a real client subprocess, the
+median of nine runs, the better of three attempts), which must beat a 200ms
+budget, overridable via `STATUSLINE_TEST_CLIENT_BUDGET_MS` and measured at
+roughly 40ms on the development machine. `scripts/verify_server_concurrency.py`
 holds the ceiling at one server and four workers under fifty concurrent
 renders. If a new data source can't fit inside a worker-pool job's own
 timeouts, it doesn't belong in the server either - cache it, delegate it to

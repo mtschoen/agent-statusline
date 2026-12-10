@@ -61,3 +61,20 @@ open a new Claude Code session, then start one subagent and one named
 teammate at the top of a turn. Both must have a row with icon, badge,
 description, context, cache, cost and elapsed in the usual colors, and Claude
 Code must show no startup warning about `subagentStatusLine`.
+
+## Render-budget benchmark
+
+The live wall-clock render-budget benchmark is intentionally outside PR and
+push CI (`scripts/verify_*.py`) so loaded shared runners do not fail correct
+code; CI runs `scripts/verify_render_budget_static.py` and
+`scripts/verify_render_budget_static_regressions.py` on every run. Run the
+live benchmark by hand on a quiet box from the repository root:
+
+```sh
+python scripts/benchmark_render_budget.py
+```
+
+It runs the static render-budget guards, then measures a live client round trip
+against a real resident server (best of three medians of nine runs against the
+200 ms budget, overridable via `STATUSLINE_TEST_CLIENT_BUDGET_MS`) and repeats
+the measurement with an unreachable quota host.

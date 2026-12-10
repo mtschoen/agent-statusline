@@ -6,18 +6,19 @@ path is statusline_client.py, plus the statusline_client_support.py it reaches
 through a lazy import, and nothing else, so this file drives the real client
 as a subprocess against a real server and holds the round trip to a budget.
 
-BENCHMARK. This is the one script in the suite that reads the wall clock, and
-the tolerances are deliberately loose: the budget is roughly three times the
-measured figure on this machine, every historical incident was 5,000ms or
-worse, and the verdict is the best of three medians of nine runs, so a loaded
-CI runner costs an attempt rather than the check. Every wait on a real socket
-or a real process is bounded, and the server is shut down in a finally.
+BENCHMARK (manual, quiet box). This script reads the wall clock and is kept
+outside the scripts/verify_*.py CI suite so shared runners under heavy load do
+not fail correct code. Run it by hand on a quiet box with
+``python scripts/benchmark_render_budget.py``. The 200ms budget is roughly
+three times the measured figure on this machine, every historical incident was
+5,000ms or worse, and the verdict is the best of three medians of nine runs.
+Every wait on a real socket or a real process is bounded, and the server is
+shut down in a finally.
 
 The static half of the invariant (bounded subprocesses over statusline_lib,
 the import-free client, the one-datagram exchange) lives in
-verify_render_budget_static.py and is imported and run from here too, so
-either file alone is a complete verdict. The split is for the 400-line file
-gate, not a change of scope.
+verify_render_budget_static.py, which runs on every CI job and is imported and
+run from here too so this script alone is also a complete verdict.
 
 Run from anywhere; imports from agent-statusline by path.
 """
@@ -282,10 +283,10 @@ def check_live_server_render_budget(failures):
     """End to end against a live server: the median of nine client runs must
     beat the client budget.
 
-    This is the one benchmark in the suite that reads the wall clock, and it
-    is deliberately loose: the measured figure on this machine is roughly
-    40ms, every historical incident was 5,000ms or worse, and the median of
-    nine plus the best of three attempts absorbs a loaded CI runner.
+    This is a manual quiet-box wall-clock benchmark (outside the
+    scripts/verify_*.py CI suite): the measured figure on this machine is
+    roughly 40ms, every historical incident was 5,000ms or worse, and the
+    median of nine plus the best of three attempts smooths routine jitter.
     """
     _measure_against_a_live_server(failures, "live render", {})
 

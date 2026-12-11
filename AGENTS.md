@@ -81,7 +81,7 @@ support:
   directives that actually silence a finding; the Python sites currently
   silence nothing, so it prints 3. A rise in that count means a new
   suppression.
-- The pinned fork gate scores 95 against a floor of 90, with nine
+- The pinned fork gate scores 95 against a floor of 90, with fourteen
   `complexity/file-too-large` findings. Check `aislop ci .` before pushing
   anything that adds a file or grows one past 400 lines.
 
@@ -103,7 +103,7 @@ then `npm install` to refresh the lockfile.
 
 Before declaring a kimi-code capability missing (from public docs, the
 changelog, or strings in the installed binary), check the user's source
-checkout at `~/kimi-code` — it routinely carries merged-but-unreleased
+checkout at `~/kimi-code` - it routinely carries merged-but-unreleased
 features. 2026-07-28: `status_line` support (commit 67dd03149, PR #2255)
 was in the checkout but in no release <= 0.29.2, and the public changelog
 showed nothing. The installed binary at `~/.kimi-code/bin/kimi.exe` trails

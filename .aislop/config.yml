@@ -14,14 +14,17 @@
 # site carries its rationale; see issue #23.
 #
 # failBelow is 90, `aislop ci .` runs in CI and exits non-zero below it.
-# Nine files exceed the 400-line code-quality limit (flagged above 441 lines:
+# Fourteen files exceed the 400-line code-quality limit (flagged above 441 lines:
 # pi-extension/renderer.ts, scripts/verify_badge.py,
-# scripts/verify_beacon_walker.py, scripts/verify_codex_install.py,
-# scripts/verify_fable_quota.py, scripts/verify_server_loop.py,
-# scripts/verify_server_socket.py, scripts/verify_statusline_ctl_server.py,
-# and statusline_lib/sessions.py); the repo currently scores 95 against the
-# floor of 90. Split those files (or make a deliberate call on the limit)
-# before adding new oversized files that push the gate toward the floor.
+# scripts/verify_codex_install.py, scripts/verify_fable_quota.py,
+# scripts/verify_install_settings_merge.py, scripts/verify_process_safe.py,
+# scripts/verify_render_claude.py, scripts/verify_server_loop.py,
+# scripts/verify_server_socket.py, scripts/verify_statusline_agy_dispatch.py,
+# scripts/verify_statusline_ctl_server.py, scripts/verify_utilization_log.py,
+# statusline_client.py, and statusline_lib/sessions.py); the repo currently
+# scores 95 against the floor of 90. Split those files (or make a deliberate
+# call on the limit) before adding new oversized files that push the gate
+# toward the floor.
 ci:
   failBelow: 90
 

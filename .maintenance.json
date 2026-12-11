@@ -60,6 +60,60 @@
               "kind": "docs_content_drift"
             }
           ]
+        },
+        {
+          "automated": [
+            {
+              "action": "ran maintenance checklist, stale-memory query, and manual hygiene survey",
+              "detail": "No stale memory, temp files, TODO/FIXME/XXX markers, empty directory husks, unpushed commits, agent-pointer drift, local-settings tracking, missing CI/aislop/on-save-hook/gitattributes configuration, dead modules/helpers, or multi-remote drift found.",
+              "kind": "maintenance_checklist"
+            },
+            {
+              "action": "verified repository gates",
+              "detail": "python3 -m py_compile, ruff check ., ruff format --check ., shellcheck on all tracked .sh files, aislop ci . (95/100, 0 errors, 3 suppressions), npm audit (0 vulnerabilities), and all 110 scripts/verify_*.py under 100% statusline_lib line coverage (4941/4941 statements) passed.",
+              "kind": "verification"
+            }
+          ],
+          "head": "1154385c82a522d80a8aedb2b3dd6f629a9ad866",
+          "rejected": [
+            {
+              "action": "did not add init.ps1, init.bat, or init.sh",
+              "detail": "The three-file post-clean recovery scaffold and its documentation would add a new operational mechanism without a demonstrated recovery failure.",
+              "kind": "clean_init_scripts_missing",
+              "reason": "Kept this maintenance PR small and reversible; the checklist finding needs separate review rather than an unrequested recovery path."
+            },
+            {
+              "action": "did not generate .claude/AISLOP.md",
+              "detail": "The aislop guidance is generated, gitignored host state (.claude/*) rather than reviewable repository content.",
+              "kind": "clean_init_aislop_docs_missing",
+              "reason": "No tracked change was appropriate in this PR worktree."
+            },
+            {
+              "action": "did not prune local or remote branches",
+              "detail": "8 other local branches in the shared repo store and origin/feat/session-monitor belong to the governing checkout or remote; branch mutations cannot be represented as a reviewable file commit.",
+              "kind": "unmerged_branch",
+              "reason": "Outside the isolated worktree approval boundary; no local or remote destructive branch action was taken."
+            },
+            {
+              "action": "kept generated Python bytecode caches",
+              "detail": "Verification runs created regenerable __pycache__ directories under statusline_lib/ and scripts/.",
+              "kind": "junk_files",
+              "reason": "Default keep; gitignored and invisible to reviewers."
+            }
+          ],
+          "timestamp": "2026-12-11T20:22:00Z",
+          "user_authorized": [
+            {
+              "action": "aligned AGENTS.md and .aislop/config.yml with current aislop gate findings",
+              "detail": "Updated AGENTS.md and .aislop/config.yml to reflect the current 14 complexity/file-too-large files (removing scripts/verify_beacon_walker.py, now 219 lines, and listing the current 14 files) and replaced the single em-dash info finding in AGENTS.md.",
+              "kind": "docs_content_drift"
+            },
+            {
+              "action": "recorded maintenance run breadcrumb",
+              "detail": "Appended this pass's action log to .maintenance.json.",
+              "kind": "maintenance_record"
+            }
+          ]
         }
       ]
     }

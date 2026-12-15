@@ -139,21 +139,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve Python 3.11 from the fleet tool store
+      # The store holds 3.11 today and moves to 3.14 with the fleet pin in
+      # schoen-lab's runner manifest; accept both so this job passes either side
+      # of that move.
+      - name: Resolve Python 3.11 or 3.14 from the fleet tool store
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $pythonDirectory = & (Join-Path $env:SCHOEN_LAB_TOOL_STORE_ROOT "resolver/use-tool.ps1") python --add-to-path
           if ($LASTEXITCODE -ne 0) {
-            throw "Fleet Python resolver failed; provision Python 3.11 in the runner tool store."
+            throw "Fleet Python resolver failed; provision Python 3.11 or 3.14 in the runner tool store."
           }
           if (-not (Test-Path -LiteralPath (Join-Path $pythonDirectory "python.exe") -PathType Leaf)) {
             throw "Fleet Python executable missing in '$pythonDirectory'; fix runner provisioning."
           }
           $env:PATH = "$pythonDirectory;$env:PATH"
           $pythonVersion = python --version
-          if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.11\.\d+$') {
-            throw "Expected fleet Python 3.11, got '$pythonVersion'; fix runner provisioning."
+          if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.(11|14)\.\d+$') {
+            throw "Expected fleet Python 3.11 or 3.14, got '$pythonVersion'; fix runner provisioning."
           }
           Write-Host $pythonVersion
 

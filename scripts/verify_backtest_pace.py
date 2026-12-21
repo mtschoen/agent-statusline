@@ -68,6 +68,9 @@ def _check_reconstruct_and_score(failures):
         failures.append(f"walker calls: {fake.calls!r}")
     if no_roots != [] or failed is not None:
         failures.append(f"no roots / failed walk: {no_roots!r} / {failed!r}")
+    if hourly is None:
+        failures.append("reconstruct_window returned None on positive control")
+        return
     if len(hourly) != int(period // 3600):
         failures.append(
             f"hourly length {len(hourly)} != {int(period // 3600)} window hours"

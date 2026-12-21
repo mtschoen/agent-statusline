@@ -39,7 +39,11 @@ class _PatchedKimiSessions:
     gate the suffix passes through, so it cannot prove precedence)."""
 
     def __init__(
-        self, n_sessions, git_stats=(0, 0, 0, 0), fable_summary="", render_suffix=""
+        self,
+        n_sessions,
+        git_stats=(0, 0, 0, 0),
+        fable_summary="",
+        render_suffix: object = "",
     ):
         self._n_sessions = n_sessions
         self._git_stats = git_stats
@@ -82,7 +86,7 @@ def _render(
     n_sessions=1,
     git_stats=(0, 0, 0, 0),
     fable_summary="",
-    render_suffix="",
+    render_suffix: object = "",
     state_directory=None,
 ):
     with _PatchedKimiSessions(n_sessions, git_stats, fable_summary, render_suffix):

@@ -282,6 +282,9 @@ def _check_weekly_pace_and_calibration_use_post_reset_buckets(failures):
                 }
             }
         )
+    if baseline is None or fixed is None or fixed[1] is None or rate is None:
+        failures.append(f"unexpected None: {(baseline, fixed, rate)!r}")
+        return
     _expect(failures, "baseline cumulative", round(baseline[0] / _HOUR, 2), 118.25)
     _expect(failures, "post-reset cumulative", round(fixed[0] / _HOUR, 1), -17.5)
     _expect(failures, "warmup elapsed is effective", fixed[3], 24 * _HOUR)
@@ -341,7 +344,8 @@ def _check_idle_source_withholds_reset_until_wake_up(failures):
     _expect(failures, "active uses reset", "-17.5h" in active, True)
     _expect(failures, "idle calibration withheld", idle_rate, None)
     _expect(failures, "wake-up uses reset", "-17.5h" in awake, True)
-    _expect(failures, "wake-up recalibrates", round(awake_rate, 6), 0.010748)
+    got_awake = None if awake_rate is None else round(awake_rate, 6)
+    _expect(failures, "wake-up recalibrates", got_awake, 0.010748)
     _expect(
         failures,
         "catch-up is not another reset",
@@ -380,7 +384,8 @@ def _check_no_recorded_reset_leaves_math_unchanged(failures):
         wk = pace._project_pace(40, _RESETS_AT, _WEEK, True)
         fable = pace._project_pace(40, _RESETS_AT, _WEEK)
     elapsed = 114.5 * _HOUR
-    _expect(failures, "cumulative", round(deltas[0]), round(100 * elapsed / 40 - _WEEK))
+    got_cum = None if deltas is None else round(deltas[0])
+    _expect(failures, "cumulative", got_cum, round(100 * elapsed / 40 - _WEEK))
     _expect(failures, "wk text", _OLD_TEXT in wk, True)
     _expect(failures, "fable text", _OLD_TEXT in fable, True)
 

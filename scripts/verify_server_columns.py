@@ -71,6 +71,7 @@ def _request(columns=_ABSENT):
 def _line2_width(columns=_ABSENT):
     """The visible width of line 2 of the render one request produces."""
     reply = _server().handle_request(_request(columns))
+    assert reply is not None
     return visible_width(reply.split("\n")[1])
 
 

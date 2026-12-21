@@ -25,6 +25,7 @@ import os
 import socket
 import sys
 import threading
+from unittest import mock
 
 # The scripts directory, so the two suites next door are importable.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -278,12 +279,10 @@ def check_a_transient_receive_error_is_logged_and_survived(failures):
     clock = _FakeClock()
     server = _socket_server(clock=clock)
     server.bind()
-    real_socket = server._socket
-    server._socket = _FlakySocket(clock)
     try:
-        server.serve_forever()
+        with mock.patch.object(server, "_socket", _FlakySocket(clock)):
+            server.serve_forever()
     finally:
-        server._socket = real_socket
         server.close()
     if not server.stop_requested:
         failures.append("the loop must still reach its idle exit after a bad receive")
@@ -305,12 +304,10 @@ def check_a_departed_client_reset_is_counted_not_logged(failures):
     clock = _FakeClock()
     server = _socket_server(clock=clock)
     server.bind()
-    real_socket = server._socket
-    server._socket = _DepartedClientResetSocket(clock)
     try:
-        server.serve_forever()
+        with mock.patch.object(server, "_socket", _DepartedClientResetSocket(clock)):
+            server.serve_forever()
     finally:
-        server._socket = real_socket
         server.close()
     if not server.stop_requested:
         failures.append(
@@ -337,16 +334,14 @@ def check_bursting_receive_errors_are_rate_limited(failures):
     clock = _FakeClock()
     server = _socket_server(clock=clock)
     server.bind()
-    real_socket = server._socket
-    server._socket = _BurstingErrorSocket(clock)
     logged = []
     saved_log_traceback = server_module.log_traceback
     server_module.log_traceback = lambda path: logged.append(path)
     try:
-        server.serve_forever()
+        with mock.patch.object(server, "_socket", _BurstingErrorSocket(clock)):
+            server.serve_forever()
     finally:
         server_module.log_traceback = saved_log_traceback
-        server._socket = real_socket
         server.close()
     if not server.stop_requested:
         failures.append("the loop must still reach its idle exit after bursting errors")
@@ -405,7 +400,9 @@ def check_server_exposes_startup_housekeeping(failures):
     clock = _FakeClock()
     server = _socket_server(clock=clock)
     sweeps = []
-    server._housekeeper = lambda directory, now: sweeps.append((directory, now)) or 0
+    server._housekeeper = lambda directory, now, max_age_seconds=0: (
+        sweeps.append((directory, now)) or 0
+    )
     server.maybe_housekeep()
     server.close()
     if sweeps != [(_STATE_DIR, clock.now)]:
@@ -463,13 +460,12 @@ def _replies_after(failures, poison, description):
     server = _socket_server(clock=clock)
     server.bind()
     scripted = _ScriptedSocket(clock, [poison, _datagram({"kind": "status"})])
-    real_socket, server._socket = server._socket, scripted
     try:
-        server.serve_forever()
+        with mock.patch.object(server, "_socket", scripted):
+            server.serve_forever()
     except BaseException as error:
         failures.append(f"{description} ended the receive loop: {error!r}")
     finally:
-        server._socket = real_socket
         server.close()
     return scripted.sent
 
@@ -540,18 +536,17 @@ def check_an_unexpected_handler_error_is_logged_and_survived(failures):
     scripted = _ScriptedSocket(
         clock, [_datagram({"kind": "status"}), _datagram({"kind": "status"})]
     )
-    real_socket, server._socket = server._socket, scripted
     saved_log_traceback = server_module.log_traceback
     server_module.log_traceback = lambda path: logged_paths.append(path)
     try:
-        server.serve_forever()
+        with mock.patch.object(server, "_socket", scripted):
+            server.serve_forever()
     except BaseException as error:
         failures.append(
             f"an unexpected handler error ended the receive loop: {error!r}"
         )
     finally:
         server_module.log_traceback = saved_log_traceback
-        server._socket = real_socket
         server.close()
     if logged_paths != [server._error_log_path]:
         failures.append(

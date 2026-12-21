@@ -69,19 +69,21 @@ def _disable_windows_connection_reset(sock):
     interpreter, a non-zero WSAIoctl return) is swallowed, and
     is_departed_client_reset remains the receive loop's safety net."""
     with contextlib.suppress(AttributeError, OSError):
-        flag = ctypes.c_ulong(0)
-        bytes_returned = ctypes.c_ulong(0)
-        ctypes.windll.ws2_32.WSAIoctl(
-            ctypes.c_size_t(sock.fileno()),
-            _SIO_UDP_CONNRESET,
-            ctypes.byref(flag),
-            ctypes.sizeof(flag),
-            None,
-            0,
-            ctypes.byref(bytes_returned),
-            None,
-            None,
-        )
+        windll = getattr(ctypes, "windll", None)
+        if windll is not None:
+            flag = ctypes.c_ulong(0)
+            bytes_returned = ctypes.c_ulong(0)
+            windll.ws2_32.WSAIoctl(
+                ctypes.c_size_t(sock.fileno()),
+                _SIO_UDP_CONNRESET,
+                ctypes.byref(flag),
+                ctypes.sizeof(flag),
+                None,
+                0,
+                ctypes.byref(bytes_returned),
+                None,
+                None,
+            )
 
 
 def open_datagram_socket():

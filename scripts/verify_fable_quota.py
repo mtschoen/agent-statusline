@@ -17,6 +17,8 @@ Covers:
   - Refresher dispatch: run_refresh("fable-quota", ...)
 """
 
+from __future__ import annotations
+
 import contextlib
 import http.server
 import json
@@ -536,7 +538,7 @@ class _TestHttpHandler(http.server.BaseHTTPRequestHandler):
 
     response_code = _HTTP_OK
     response_body = b"{}"
-    observed_status_override = None
+    observed_status_override: ClassVar[int | None] = None
     received_observed_bodies: ClassVar[list] = []
 
     def do_GET(self):
@@ -569,7 +571,7 @@ class _TestHttpHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(self.response_body)
 
-    def log_message(self, *args):
+    def log_message(self, format, *args):
         pass
 
 

@@ -63,9 +63,9 @@ def _check_format_beacon_hidden(failures):
     _beacon_mod._find_beacon_anchors = lambda _sid: (None, None, None)
     rendered, _ = format_beacon("some-session")
     stripped = strip_ansi(rendered)
-    if "stale" not in stripped:
+    if stripped is None or "stale" not in stripped:
         failures.append(f"format_beacon stale must contain 'stale', got {stripped!r}")
-    if "10m" not in stripped:
+    if stripped is None or "10m" not in stripped:
         failures.append(f"format_beacon stale must show minutes, got {stripped!r}")
 
 
@@ -89,17 +89,17 @@ def _check_format_beacon(failures):
         _beacon_mod._find_beacon_anchors = lambda _sid: (recent_begin, recent_step, 120)
         rendered, beacon_out = format_beacon("some-session")
         stripped = strip_ansi(rendered)
-        if "turn" not in stripped or "step" not in stripped:
+        if stripped is None or "turn" not in stripped or "step" not in stripped:
             failures.append(
                 f"format_beacon with both anchors must show turn+step, got {stripped!r}"
             )
-        if "in progress" not in stripped:
+        if stripped is None or "in progress" not in stripped:
             failures.append(f"format_beacon must include summary, got {stripped!r}")
 
         _beacon_mod._find_beacon_anchors = lambda _sid: (recent_begin, None, 120)
         rendered, beacon_out = format_beacon("some-session")
         stripped = strip_ansi(rendered)
-        if "turn" not in stripped or "step" in stripped:
+        if stripped is None or "turn" not in stripped or "step" in stripped:
             failures.append(
                 f"format_beacon turn-only: must have 'turn', no 'step'; got {stripped!r}"
             )
@@ -107,7 +107,7 @@ def _check_format_beacon(failures):
         _beacon_mod._find_beacon_anchors = lambda _sid: (None, None, None)
         rendered, beacon_out = format_beacon("some-session")
         stripped = strip_ansi(rendered)
-        if "no begin" not in stripped:
+        if stripped is None or "no begin" not in stripped:
             failures.append(
                 f"format_beacon with no anchors must show 'no begin', got {stripped!r}"
             )

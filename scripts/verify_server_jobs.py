@@ -296,9 +296,9 @@ def check_pool_worker_idle_poll_branches(failures):
     pool = server_jobs.WorkerPool(size=1, runner=lambda kind, argument: None)
     original_get = pool._queue.get
 
-    def counting_get(timeout=None):
+    def counting_get(block=True, timeout=None):
         try:
-            return original_get(timeout=timeout)
+            return original_get(block=block, timeout=timeout)
         except queue.Empty:
             empty_polls[0] += 1
             if empty_polls[0] >= 3:

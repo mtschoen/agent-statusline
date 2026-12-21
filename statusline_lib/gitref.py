@@ -132,7 +132,7 @@ def _is_finite_timestamp(value):
 
 def _cache_age(cached):
     timestamp = cached.get("cached_at_unix") if isinstance(cached, dict) else None
-    if not _is_finite_timestamp(timestamp):
+    if not _is_finite_timestamp(timestamp) or timestamp is None:
         return float("inf")
     return time.time() - timestamp
 

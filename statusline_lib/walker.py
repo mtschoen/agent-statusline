@@ -109,7 +109,7 @@ def _walker_root_list():
     return result
 
 
-def _walker_subcommand(subcommand, *args, timeout=2):
+def _walker_subcommand(subcommand, *args, timeout: float = 2):
     """Invoke an agent-walker subcommand. Return parsed JSON or None on any error."""
     bin_path = _find_walker_binary()
     if not bin_path:

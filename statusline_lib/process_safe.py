@@ -6,8 +6,7 @@
 # dependency. Port fixes upstream first, then re-vendor with the new SHA --
 # do not diverge the two copies otherwise.
 #
-# Five intentional deviations from the upstream source: three to satisfy this
-# repo's local gates, one feature port, all itemized below.
+# Seven intentional deviations from the upstream source, all itemized below.
 # - the two `# pragma: no cover` markers on the defensive except branches are
 #   dropped, since this repo's coverage gate (AGENTS.md) runs with no
 #   exclusions -- scripts/verify_process_safe.py exercises both branches.
@@ -35,6 +34,10 @@
 #   `git diff` left its `git-lfs filter-process` grandchild hashing a 21 GB
 #   working tree, one survivor per refresh, until they starved the disk
 #   (agent-statusline, 2026-10-13).
+# - spawn-option dicts and detached stdout/stderr parameters are typed with
+#   `Any` / `int | IO[Any] | None` instead of `object` so pyright validates
+#   `subprocess.Popen` calls cleanly with no behavior change (agent-statusline#120,
+#   2026-12-21 owner ruling permitting a local typing-only exception).
 """Sanctioned subprocess wrapper - THE ONLY module allowed to call subprocess.
 
 This is the `process_safe` package: a tiny, zero-dependency home for the one
@@ -70,6 +73,7 @@ import signal
 import subprocess
 import threading
 from dataclasses import dataclass
+from typing import IO, Any
 
 # How long the timeout path waits for `taskkill /T` itself before giving up on
 # it and falling back to a direct kill. Bounded so a wedged taskkill can never
@@ -77,7 +81,7 @@ from dataclasses import dataclass
 _TREE_KILL_TIMEOUT_SECONDS = 3
 
 
-def _windows_hidden_kwargs() -> dict[str, object]:
+def _windows_hidden_kwargs() -> dict[str, Any]:
     """creationflags + startupinfo that keep a child's console window hidden.
 
     ``CREATE_NO_WINDOW`` alone is not enough on Windows 11 / Windows Terminal,
@@ -88,7 +92,7 @@ def _windows_hidden_kwargs() -> dict[str, object]:
     spawned from a console-less context and would otherwise flash on Windows.
     ``getattr`` guards keep the ``nt`` arm exercisable on any host.
     """
-    kwargs: dict[str, object] = {
+    kwargs: dict[str, Any] = {
         "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
     }
     startupinfo_type = getattr(subprocess, "STARTUPINFO", None)
@@ -100,7 +104,7 @@ def _windows_hidden_kwargs() -> dict[str, object]:
     return kwargs
 
 
-def _captured_spawn_kwargs() -> dict[str, object]:
+def _captured_spawn_kwargs() -> dict[str, Any]:
     """Popen kwargs for run_captured's child: hidden window plus its own
     process group on Windows (``CREATE_NEW_PROCESS_GROUP``, ``getattr``-guarded
     so the nt arm is exercisable on any host), a new session on POSIX. The
@@ -250,8 +254,8 @@ def run_inherit(command: list[str]) -> int:
 def spawn_detached(
     command: list[str],
     *,
-    stdout: object | None = None,
-    stderr: object | None = None,
+    stdout: int | IO[Any] | None = None,
+    stderr: int | IO[Any] | None = None,
     env: dict[str, str] | None = None,
 ) -> subprocess.Popen:
     """Start *command* as a detached background process; return immediately.
@@ -265,7 +269,7 @@ def spawn_detached(
     bpo-31935 capture+timeout hang does not apply here. Launch failures
     (``OSError``) propagate.
     """
-    detach_kwargs: dict[str, object]
+    detach_kwargs: dict[str, Any]
     if os.name == "nt":
         detach_kwargs = _windows_hidden_kwargs()
         # getattr-guarded like _windows_hidden_kwargs above: the constant is

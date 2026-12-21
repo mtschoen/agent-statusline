@@ -290,7 +290,7 @@ def check_shutdown_sets_the_stop_flag(failures):
 def check_status_replies_a_json_summary(failures):
     server = _server()
     server.handle_request({"kind": "claude", "payload": _claude_payload()})
-    summary = json.loads(server.handle_request({"kind": "status"}))
+    summary = json.loads(server.handle_request({"kind": "status"}) or "{}")
     for key in (
         "uptime_seconds",
         "sessions",
@@ -308,7 +308,7 @@ def check_a_render_touches_the_cwd_table(failures):
     server = _server()
     server.handle_request({"kind": "claude", "payload": _claude_payload(cwd="/repo-a")})
     server.handle_request({"kind": "kimi", "payload": _kimi_payload(cwd="/repo-b")})
-    summary = json.loads(server.handle_request({"kind": "status"}))
+    summary = json.loads(server.handle_request({"kind": "status"}) or "{}")
     if summary["cwds"] != 2:
         failures.append(f"two distinct cwds should be tracked, got {summary}")
 
@@ -319,7 +319,9 @@ def check_housekeeping_runs_at_most_hourly(failures):
     clock = _FakeClock()
     sweeps = []
     server = _server(clock=clock)
-    server._housekeeper = lambda directory, now: sweeps.append(now) or 0
+    server._housekeeper = lambda directory, now, max_age_seconds=0: (
+        sweeps.append(now) or 0
+    )
     server.maybe_housekeep()
     server.handle_request({"kind": "claude", "payload": _claude_payload()})
     clock.now += 60
@@ -394,7 +396,7 @@ def check_the_injectable_dependencies_all_have_defaults(failures):
         server = Server(_STATE_DIR, _REPO)
         if not server.handle_request({"kind": "claude", "payload": _claude_payload()}):
             failures.append("a default-constructed server must still render")
-        status = json.loads(server.handle_request({"kind": "status"}))
+        status = json.loads(server.handle_request({"kind": "status"}) or "{}")
         if status["queue_depth"] < 1:
             failures.append(f"the default pool should have queued a job: {status}")
         if not server._error_log_path.endswith(".statusline-error.log"):

@@ -190,10 +190,8 @@ def count_server_processes(context, psutil_module, server_entry_point, repo):
     info = read_server_info(server_info_path(context.state_directory))
     if info is not None:
         pid = info.get("pid")
-        if (
-            psutil_module is None
-            or not isinstance(pid, int)
-            or psutil_module.pid_exists(pid)
+        if isinstance(pid, int) and (
+            psutil_module is None or psutil_module.pid_exists(pid)
         ):
             pids.add(pid)
     for pid, line in command_lines(psutil_module) or ():

@@ -403,6 +403,10 @@ def check_close_leaves_a_successors_info_file(failures):
     server.bind()
     path = server_info_path(_STATE_DIR)
     info = read_server_info(path)
+    if info is None:
+        failures.append("bind did not write server.json")
+        server.close()
+        return
     info["pid"] = os.getpid() + 1
     with open(path, "w", encoding=_ENCODING) as f:
         json.dump(info, f)

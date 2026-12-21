@@ -196,9 +196,11 @@ class Server:
         datagram so the client prints nothing rather than waiting out its
         whole timeout for an answer that already happened.
         """
+        sock = self._socket
+        assert sock is not None
         while not self.stop_requested:
             try:
-                data, address = self._socket.recvfrom(MAXIMUM_DATAGRAM_BYTES)
+                data, address = sock.recvfrom(MAXIMUM_DATAGRAM_BYTES)
             except (socket.timeout, TimeoutError):
                 # socket.timeout is only an alias of TimeoutError from 3.10; on
                 # 3.9 a poll timeout is its own OSError subclass.
@@ -220,7 +222,7 @@ class Server:
                 if reply is None:
                     continue
                 with contextlib.suppress(OSError):
-                    self._socket.sendto(reply.encode("utf-8", "replace"), address)
+                    sock.sendto(reply.encode("utf-8", "replace"), address)
             except Exception:
                 # Nothing a datagram carries may end this process. Two of
                 # these are reachable from bytes alone: a deeply nested
@@ -324,19 +326,17 @@ class Server:
         one JSON object. `version` is the code digest the client compares
         against its own to detect a checkout that has moved."""
         del payload
-        summary = self._tables.summary()
-        summary.update(
-            {
-                "uptime_seconds": self._clock() - self._started_at,
-                "queue_depth": self._pool.queue_depth(),
-                "in_flight": self._pool.in_flight_count(),
-                "peak_in_flight": self._pool.peak_in_flight(),
-                "workers": self._pool.worker_count(),
-                "version": code_version(self._repository_root),
-                "pid": os.getpid(),
-                "departed_client_resets": self._skipped_resets.count,
-            }
-        )
+        summary = {
+            **self._tables.summary(),
+            "uptime_seconds": self._clock() - self._started_at,
+            "queue_depth": self._pool.queue_depth(),
+            "in_flight": self._pool.in_flight_count(),
+            "peak_in_flight": self._pool.peak_in_flight(),
+            "workers": self._pool.worker_count(),
+            "version": code_version(self._repository_root),
+            "pid": os.getpid(),
+            "departed_client_resets": self._skipped_resets.count,
+        }
         return json.dumps(summary)
 
     # The four renders live in server_render; _HANDLER_NAMES names these.

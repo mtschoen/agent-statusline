@@ -10,6 +10,8 @@ and runs walk_transcript over them end to end, same fixture style as the file
 it was split from.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import sys
@@ -24,7 +26,14 @@ _WRITE_FLOOR_TOKENS = 5000
 
 
 def _turn(
-    mid, read, write, inp=10, out=100, model="claude-opus-4-8", ts=None, ttl="1h"
+    mid,
+    read,
+    write,
+    inp=10,
+    out=100,
+    model="claude-opus-4-8",
+    ts=None,
+    ttl: str | None = "1h",
 ):
     usage = {
         "input_tokens": inp,

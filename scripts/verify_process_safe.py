@@ -1,6 +1,7 @@
 """Verify statusline_lib/process_safe.py subprocess wrapper."""
 
 import contextlib
+import io
 import os
 import signal
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -228,18 +230,15 @@ def _patched_tree_kill(os_name, run_err=None, killpg_err=None):
             raise killpg_err
 
     orig_run, orig_os = process_safe_module.subprocess.run, process_safe_module.os.name
-    orig_killpg = getattr(process_safe_module.os, "killpg", None)
     process_safe_module.subprocess.run, process_safe_module.os.name = fake_run, os_name
-    process_safe_module.os.killpg = fake_killpg
     try:
-        yield rec
+        with mock.patch.object(
+            process_safe_module.os, "killpg", fake_killpg, create=True
+        ):
+            yield rec
     finally:
         process_safe_module.subprocess.run = orig_run
         process_safe_module.os.name = orig_os
-        if orig_killpg is None:
-            del process_safe_module.os.killpg
-        else:
-            process_safe_module.os.killpg = orig_killpg
 
 
 def _check_kill_oserror_is_swallowed(failures):
@@ -393,7 +392,7 @@ def _check_spawn_detached_explicit_stdio_and_env(failures):
     calls = []
     fake = type("FakePopen", (), {})()
     with _mock_popen(lambda *a, **kw: calls.append((a, kw)) or fake):
-        out, err = object(), object()
+        out, err = io.StringIO(), io.StringIO()
         res = spawn_detached(
             [_PY, "-c", "pass"], stdout=out, stderr=err, env={"FOO": "bar"}
         )

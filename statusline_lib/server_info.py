@@ -30,6 +30,7 @@ import contextlib
 import ctypes
 import hashlib
 import json
+import operator
 import os
 
 from .base import state_dir
@@ -65,7 +66,7 @@ def version_input_files(repository_root):
     feeds code_version: every *.py under statusline_lib/, plus the root
     entry points. Exported so a later task can diff the client's standalone
     copy of this file list against the real one."""
-    names = list(_ROOT_ENTRY_POINTS)
+    names: list[str] = list(_ROOT_ENTRY_POINTS)
     library_directory = os.path.join(repository_root, "statusline_lib")
     for root, _directories, files in os.walk(library_directory):
         for file_name in files:
@@ -156,7 +157,7 @@ def _resolve_kernel32():
     """The Windows kernel32 DLL handle used by the liveness probe. A seam
     so tests can stub it on any operating system, since ctypes.windll only
     exists on real Windows."""
-    return ctypes.windll.kernel32
+    return operator.attrgetter("windll.kernel32")(ctypes)
 
 
 def _pid_is_alive_windows(pid):

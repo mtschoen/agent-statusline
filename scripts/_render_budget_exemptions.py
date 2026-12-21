@@ -72,8 +72,12 @@ def timeout_ceiling(relative, tree, node, keyword_value, default):
     the call is the exempt call site passing the exempt constant."""
     if not isinstance(keyword_value, ast.Name):
         return default
-    key = (relative, enclosing_function_name(tree, node), keyword_value.id)
-    return BACKGROUND_TIMEOUT_EXEMPTIONS.get(key, default)
+    enclosing = enclosing_function_name(tree, node)
+    if enclosing is None:
+        return default
+    return BACKGROUND_TIMEOUT_EXEMPTIONS.get(
+        (relative, enclosing, keyword_value.id), default
+    )
 
 
 def pool_only_call_violations(tree):

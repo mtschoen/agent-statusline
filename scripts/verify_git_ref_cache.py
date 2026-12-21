@@ -228,7 +228,7 @@ def _check_git_command(failures):
         )
 
     def raising_run(*a, **kw):
-        raise gitref_mod.ProcessTimeout("timed out", 2)
+        raise gitref_mod.ProcessTimeout(["git", "status"], 2)
 
     gitref_mod.run_captured = raising_run
     try:

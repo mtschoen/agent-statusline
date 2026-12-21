@@ -66,7 +66,9 @@ if _python_too_old("statusline_client"):
 # statusline.py does: a reply carries glyphs like the beacon's stopwatch, and
 # on a cp1252 stdout writing one raises UnicodeEncodeError. errors="replace"
 # degrades a future non-encodable glyph to "?" rather than losing the line.
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_stdout_reconfigure = getattr(sys.stdout, "reconfigure", None)
+if _stdout_reconfigure is not None:
+    _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 # How long a render waits for the server before giving up on it. The whole
 # point of the resident server is that a reply arrives in single-digit
@@ -212,8 +214,11 @@ def _positive_preference(name):
     """One numeric STATUSLINE_* setting as a positive float, or None when it
     is unset, unparseable, or not positive. This client's copy of the guard
     server_socket.pref_number() applies to the server's own constants."""
+    raw = _preference(name)
+    if raw is None:
+        return None
     try:
-        value = float(_preference(name))
+        value = float(raw)
     except (TypeError, ValueError):
         return None
     return value if value > 0 else None

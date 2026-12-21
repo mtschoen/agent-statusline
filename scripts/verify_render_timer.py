@@ -138,10 +138,10 @@ def check_peak_tracking(failures):
         if read_previous(SID, state_dir=tmp) != (40.0, 40.0):
             failures.append("peak should climb to the new high")
         record_render(5.0, SID, state_dir=tmp)
-        last, peak = read_previous(SID, state_dir=tmp)
-        if (last, peak) != (5.0, 40.0):
+        previous = read_previous(SID, state_dir=tmp)
+        if previous != (5.0, 40.0):
             failures.append(
-                f"a faster render should update last but keep the session peak; got {(last, peak)!r}"
+                f"a faster render should update last but keep the session peak; got {previous!r}"
             )
 
 

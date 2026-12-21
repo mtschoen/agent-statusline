@@ -252,14 +252,21 @@ def _check_agy_transcript_helpers(failures, sid, real_transcript, broken_transcr
         failures.append("entry_timestamp_seconds must return None on invalid input")
     if latest_beacon_payload_from_state(None) is not None:
         failures.append("latest_beacon_payload_from_state(None) must be None")
-    bad_age = latest_beacon_payload_from_state(
+    bad_payload = latest_beacon_payload_from_state(
         {"latest_beacon": {"kind": "begin"}, "latest_ts": "bad"}
-    )["age_seconds"]
-    naive_age = latest_beacon_payload_from_state(
+    )
+    naive_payload = latest_beacon_payload_from_state(
         {"latest_beacon": {"kind": "begin"}, "latest_ts": "2026-01-01T00:00:00"},
         now_unix=1_900_000_000.0,
-    )["age_seconds"]
-    if bad_age is not None or naive_age is None:
+    )
+    bad_age = None if bad_payload is None else bad_payload["age_seconds"]
+    naive_age = None if naive_payload is None else naive_payload["age_seconds"]
+    if (
+        bad_payload is None
+        or naive_payload is None
+        or bad_age is not None
+        or naive_age is None
+    ):
         failures.append(f"latest_ts age handling wrong: {bad_age!r}, {naive_age!r}")
     _check_agy_beacon_and_pace_single_scan(failures, sid)
 

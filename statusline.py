@@ -25,7 +25,9 @@ import statusline_client
 # so a future non-encodable glyph degrades to "?" instead of crashing the
 # whole statusline. statusline_client already reconfigures stdout the same
 # way on import; this is kept here too, matching the deployed contract.
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_reconfigure = getattr(sys.stdout, "reconfigure", None)
+if _reconfigure is not None:
+    _reconfigure(encoding="utf-8", errors="replace")
 
 if __name__ == "__main__":
     sys.exit(statusline_client.main("claude"))

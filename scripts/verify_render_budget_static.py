@@ -153,19 +153,24 @@ def _subprocess_timeout_violations(path):
         if not isinstance(node, ast.Call):
             continue
         function = node.func
-        is_subprocess = (
-            isinstance(function, ast.Attribute)
-            and isinstance(function.value, ast.Name)
-            and function.value.id == "subprocess"
-            and function.attr in ("run", "check_output", "check_call", "call", "Popen")
+        subprocess_attr = (
+            function.attr
+            if (
+                isinstance(function, ast.Attribute)
+                and isinstance(function.value, ast.Name)
+                and function.value.id == "subprocess"
+                and function.attr
+                in ("run", "check_output", "check_call", "call", "Popen")
+            )
+            else None
         )
-        if is_subprocess and function.attr == "Popen":
+        if subprocess_attr == "Popen":
             yield (node.lineno, "subprocess.Popen is banned in the render path")
             continue
         timeout_keyword = next((k for k in node.keywords if k.arg == "timeout"), None)
-        if is_subprocess:
+        if subprocess_attr is not None:
             if timeout_keyword is None:
-                yield (node.lineno, f"subprocess.{function.attr} without timeout=")
+                yield (node.lineno, f"subprocess.{subprocess_attr} without timeout=")
                 continue
             value = _numeric_value(timeout_keyword.value)
             # A Name is allowed when it is a forwarded parameter (the
@@ -178,7 +183,7 @@ def _subprocess_timeout_violations(path):
             if value is None or value > _MAX_SUBPROCESS_TIMEOUT:
                 yield (
                     node.lineno,
-                    f"subprocess.{function.attr} timeout must be numeric <="
+                    f"subprocess.{subprocess_attr} timeout must be numeric <="
                     f" {_MAX_SUBPROCESS_TIMEOUT}",
                 )
         elif timeout_keyword is not None:

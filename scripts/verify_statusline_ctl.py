@@ -15,6 +15,7 @@ import importlib.util
 import os
 import sys
 import tempfile
+from typing import Any
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
@@ -25,7 +26,8 @@ from statusline_lib.prefs import load_prefs, pref
 _spec = importlib.util.spec_from_file_location(
     "statusline_ctl", os.path.join(_ROOT, "statusline_ctl.py")
 )
-ctl = importlib.util.module_from_spec(_spec)
+assert _spec is not None and _spec.loader is not None
+ctl: Any = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ctl)
 
 

@@ -393,7 +393,7 @@ def _check_terminal_title_preset(failures):
         "reasoning",
         "task-progress",
     }
-    unknown = set(CODEX_TERMINAL_TITLE_ITEMS) - valid_ids
+    unknown = set(CODEX_TERMINAL_TITLE_ITEMS).difference(valid_ids)
     if unknown:
         failures.append(f"terminal title preset: ids outside upstream enum: {unknown}")
     if len(set(CODEX_TERMINAL_TITLE_ITEMS)) != len(CODEX_TERMINAL_TITLE_ITEMS):

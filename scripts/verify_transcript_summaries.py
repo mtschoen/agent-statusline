@@ -200,7 +200,8 @@ def check_a_grown_transcript_serves_stale_until_the_refresh_interval(failures):
                 f"one refresh once the interval passed, and not before: {sink.jobs}"
             )
         summaries.refresh_transcript_walk(path, now=_CLOCK + 10)
-        if summaries.summary_for(_WALK, path, now=_CLOCK + 11)["assistant_turns"] != 2:
+        refreshed = summaries.summary_for(_WALK, path, now=_CLOCK + 11)
+        if refreshed is None or refreshed["assistant_turns"] != 2:
             failures.append("the refreshed walk must replace the stale one")
 
 

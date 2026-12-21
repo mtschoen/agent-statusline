@@ -314,11 +314,11 @@ def _typed_prompt_text(content):
     if not isinstance(content, list):
         return ""
     parts = [
-        block.get("text")
+        text
         for block in content
         if isinstance(block, dict)
         and block.get("type") == "text"
-        and isinstance(block.get("text"), str)
+        and isinstance((text := block.get("text")), str)
     ]
     return " ".join(part.strip() for part in parts if part.strip())
 

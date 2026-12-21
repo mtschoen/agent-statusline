@@ -52,10 +52,8 @@ def _check_flat_burn_is_on_pace(failures):
     cum, _ = project_delta(
         hourly, 50.0, elapsed, period - elapsed, period, _params(warmup_seconds=1)
     )
-    if abs(cum) > 0.02 * period:
-        failures.append(
-            f"flat 50%-at-half-window should land ~on-pace, got {cum / _HOUR:.1f}h"
-        )
+    if cum is None or abs(cum) > 0.02 * period:
+        failures.append(f"flat 50%-at-half-window should land ~on-pace, got {cum!r}")
 
 
 def _check_warmup_shrinks_to_zero(failures):
@@ -68,7 +66,7 @@ def _check_warmup_shrinks_to_zero(failures):
     cum_raw, cur_raw = project_delta(
         hourly, 30.0, elapsed, period - elapsed, period, _params(warmup_seconds=1)
     )
-    if not (abs(cum) < abs(cum_raw)):
+    if cum is None or cum_raw is None or not (abs(cum) < abs(cum_raw)):
         failures.append(
             "warmup should shrink the cumulative delta toward 0 early in window"
         )

@@ -3,6 +3,7 @@
 No imports from sibling modules — keeps the dependency order clean.
 """
 
+import importlib
 import json
 import os
 import socket
@@ -11,7 +12,7 @@ import time
 
 # orjson: optional, ~3-5x faster per-line parse; stdlib json fallback.
 try:
-    from orjson import loads as _json_loads
+    _json_loads = importlib.import_module("orjson").loads
 except ImportError:
     _json_loads = json.loads
 

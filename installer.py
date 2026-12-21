@@ -71,7 +71,7 @@ def _load_text(path):
 
 
 def _parse_args():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument(
         "--repo",
         required=True,

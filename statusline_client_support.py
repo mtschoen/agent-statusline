@@ -219,7 +219,7 @@ def version_input_files(repository_root):
     """This client's copy of server_info.version_input_files(): sorted,
     repository-relative names of every file that feeds code_version. A name on
     one list and not the other is a digest that disagrees forever."""
-    names = list(_ROOT_ENTRY_POINTS)
+    names: list[str] = list(_ROOT_ENTRY_POINTS)
     library_directory = os.path.join(repository_root, "statusline_lib")
     for root, _directories, files in os.walk(library_directory):
         for file_name in files:
@@ -381,8 +381,11 @@ def ensure_server(
     if not claim_spawn_lock(lock_path, stale_seconds):
         return False
     published = read_info(info_path)
-    replaced = published is not None and published != info
-    if replaced and published.get("version") == code_version(repository_root):
+    if (
+        published is not None
+        and published != info
+        and published.get("version") == code_version(repository_root)
+    ):
         with contextlib.suppress(OSError):
             os.remove(lock_path)
         return False

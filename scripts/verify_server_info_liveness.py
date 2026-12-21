@@ -250,7 +250,7 @@ def _check_resolve_psutil(failures):
 
     real_psutil = sys.modules.get("psutil")
     try:
-        sys.modules["psutil"] = None
+        sys.modules["psutil"] = None  # type: ignore[assignment]  # blocks import
         if server_info._resolve_psutil() is not None:
             failures.append("_resolve_psutil with ImportError must return None")
     finally:

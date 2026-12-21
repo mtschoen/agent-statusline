@@ -130,14 +130,18 @@ def summary_for(kind, path, now=None):
     if signature is None:
         return None
     now = _now(now)
+    hit = None
     with _SUMMARIES_LOCK:
         entry = _SUMMARIES.get((kind, path))
         if entry is not None:
             entry["served_at"] = now
-            value = entry["value"]
-            matches = entry["signature"] == signature
-            age = now - entry["computed_at"]
-    if entry is not None:
+            hit = (
+                entry["value"],
+                entry["signature"] == signature,
+                now - entry["computed_at"],
+            )
+    if hit is not None:
+        value, matches, age = hit
         if not matches and age >= _minimum_refresh_seconds():
             request_refresh(kind, path)
         return value

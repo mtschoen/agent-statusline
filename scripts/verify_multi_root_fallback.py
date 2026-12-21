@@ -101,7 +101,9 @@ def main():
             ),
         ]
         assert calls == expected_calls, f"walker argv: {calls}"
-        assert hourly == pooled == [25.0, 25.0], f"hourly: {hourly} / {pooled}"
+        assert hourly is not None and hourly == pooled == [25.0, 25.0], (
+            f"hourly: {hourly} / {pooled}"
+        )
         print(
             f"OK: both roots reach pace-hourly, the brain joins under a pool;"
             f" {len(hourly)} hourly bucket(s)"

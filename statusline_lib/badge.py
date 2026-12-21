@@ -292,7 +292,7 @@ def _format_gemini_badge(mid, raw_model_id, fallback_color, fallback_label, effo
     return _append_tier_tag(badge, _gemini_tier_for(raw_model_id, effort))
 
 
-def format_model_badge(model_id, display_name="", effort=""):
+def format_model_badge(model_id, display_name: object = "", effort=""):
     """Colored short model-family badge, e.g. magenta `opus4.8[1m]` or orchid
     `gemini4-carbon (High)`.
 

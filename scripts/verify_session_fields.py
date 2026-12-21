@@ -9,7 +9,9 @@ import sys
 
 # Failure messages echo the ⏳ glyph; force UTF-8 so a FAIL print doesn't itself
 # crash on a cp1252 Windows console.
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+_reconfigure = getattr(sys.stdout, "reconfigure", None)
+if _reconfigure is not None:
+    _reconfigure(encoding="utf-8", errors="replace")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

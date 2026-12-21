@@ -195,7 +195,8 @@ def check_a_reply_slower_than_the_production_budget_still_arrives(failures):
     client's production budget: a starved server thread answers late."""
     marker = "SLOW-LIVE-REPLY"
 
-    def starved_render(_payload):
+    def starved_render(payload):
+        del payload
         time.sleep(_STARVED_SERVER_DELAY_SECONDS)
         return marker
 

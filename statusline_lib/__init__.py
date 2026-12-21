@@ -199,6 +199,7 @@ from .costfmt import (
     format_cache,
     format_cost,
     format_cost_with_subagents,
+    format_last_turn_cost,
     format_ttl,
 )
 from .diffstat import (
@@ -339,6 +340,7 @@ __all__ = [
     "format_cost_with_subagents",
     "format_day_budget",
     "format_fable_quota",
+    "format_last_turn_cost",
     "format_lines",
     "format_model_badge",
     "format_quota",

@@ -124,6 +124,14 @@ def format_cost(cost):
     return f"{_cost_threshold_color(cost)}${cost:.2f}{RESET}"
 
 
+def format_last_turn_cost(cost):
+    """Render the latest parent turn's cost in neutral grey (`last $X.XX`),
+    or "" when absent or non-positive."""
+    if cost is None or cost <= 0:
+        return ""
+    return f"{_SUBAGENT_COST_COLOR}last ${cost:.2f}{RESET}"
+
+
 # The subagent share carries the per-figure magnitude bands (green/yellow/red via
 # _cost_threshold_color). Its trailing "~" is the estimate marker, and its COLOR
 # is the drift signal -- grey when our formula tracks the harness, else tinted by

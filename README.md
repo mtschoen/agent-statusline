@@ -27,7 +27,7 @@ The same full-width render as text:
 
 ```
 ⠹ [my-laptop] ~/projects/example-app (feature/example:3f2c9a1) [a1da9354] 12 turns Investigating the flaky test
-opus4.8[1m] | 183.7K / 1.00M (18.0%) | 12.1K ($0.06) / 15.41M ($1.54) / 207.4K ($1.29) / 48.2K ($1.21) / 99% hit | ⚠ TTL:1 (~$0.31) | 5h: 6% +0.4h wk: 21% +9.7h | $1.02/min →$1.35 ↓ | $15.48 ($4.82~ sub) | +543/-113
+opus4.8[1m] | 183.7K / 1.00M (18.0%) | 12.1K ($0.06) / 15.41M ($1.54) / 207.4K ($1.29) / 48.2K ($1.21) / 99% hit | ⚠ TTL:1 (~$0.31) | 5h: 6% +0.4h wk: 21% +9.7h | $1.02/min →$1.35 ↓ | $15.48 ($4.82~ sub) | last $1.23 | +543/-113
 ⏳ 1h02m · 27m api  ·  ⏱ turn 14:32 (8m) · step 14:38 (2m) · ~5m · resolving merge conflict  ·  ~17m calibrated (3.5×)
 # API-key session (no rate_limits), STATUSLINE_DAILY_BUDGET=100:
 opus4.8[1m] | 183.7K / 1.00M (18.0%) | 15.41M / 207.4K / 99% hit | day: 47% | $1.02/min↓ | $10.66 | +543/-113
@@ -261,6 +261,13 @@ identity); fields are omitted when their data isn't available:
   grey when our formula's whole-session figure tracks the harness and tinted
   by drift direction/severity otherwise. With subagents the total carries its
   own higher color bands (see table).
+- **Last turn cost** - muted grey `last $X.XX` showing the latest parent turn's
+  cost (one typed user prompt plus all parent assistant API calls until the next
+  typed prompt, excluding subagent transcripts). Holds the previous turn's cost
+  while a newly typed prompt has not yet produced a billable response, and falls
+  back to the single most recent parent assistant step on headless transcripts
+  with no user prompts (matching the line-1 `N steps` fallback). Omitted when
+  zero or absent.
 - **Lines** - a `+A/-B` session diffstat (green added, red removed) straight
   from the payload's `cost.total_lines_added` / `total_lines_removed`, e.g.
   `+543/-113`. Counts use the same thousands-compaction as the token figures
@@ -894,9 +901,10 @@ to the right command.
 
 In `auto` mode, embellishments are dropped in this order until the line fits:
 the full-breakdown **output** figure, then the **input** figure (the two
-widest-only cost components), then the cache `$` parens, then the target-rate
-arrow, then cache hit%, then the quota pace numbers, then the TTL wasted-$
-estimate. The narrowest windows then enter a super-minimal tier that drops the
+widest-only cost components), then the session diffstat (`+A/-B`), then the
+cache `$` parens, then the target-rate arrow, then cache hit%, then the quota
+pace numbers, then the TTL wasted-$ estimate, then the `last $X.XX` turn cost.
+The narrowest windows then enter a super-minimal tier that drops the
 whole live `$/min` field, then the context percentage, and finally the context
 window-size denominator. The cache read/write token counts, TTL count, session
 cost, context used-token count, and model badge are never dropped - so the cache
@@ -912,7 +920,8 @@ first to shed, so narrower terminals fall back to the familiar
 ### Hiding cost (`STATUSLINE_HIDE_COST`)
 
 Set `STATUSLINE_HIDE_COST` to `1` (or `true`/`on`/`yes`) to suppress **every
-dollar-denominated figure** on line 2: the session cost, the `$/min` burn rate
+dollar-denominated figure** on line 2: the session cost, the `last $X.XX` turn
+cost, the `$/min` burn rate
 and its target arrow, the API-key `day:` budget, the cache `$` parens, and the
 TTL wasted-$ estimate. Everything non-dollar stays - the cache read/write token
 counts and hit%, the TTL eviction **count**, the context field, and the quota

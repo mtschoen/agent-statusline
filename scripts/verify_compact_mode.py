@@ -66,7 +66,7 @@ def _check_auto_unset_columns(failures):
 
 
 def _check_auto_drops_in_order(failures):
-    # Full width 50 + 11*10 = 160; COLUMNS=75 sheds the first nine (down to 70).
+    # Full width 50 + 12*10 = 170; COLUMNS=75 sheds the first ten (down to 70).
     flags = _with_env(
         {"STATUSLINE_COMPACT": "auto", "COLUMNS": "75"},
         lambda: resolve_flags(_stub_render),
@@ -80,6 +80,7 @@ def _check_auto_drops_in_order(failures):
         "cache_hit": False,
         "quota_pace": False,
         "ttl_wasted": False,
+        "last_turn_cost": False,
         "burn_rate": False,
         "context_pct": True,
         "context_denom": True,
@@ -217,6 +218,7 @@ def _check_resolve_flags_uses_payload_width(failures):
         "cache_hit": False,
         "quota_pace": False,
         "ttl_wasted": False,
+        "last_turn_cost": False,
         "burn_rate": False,
         "context_pct": True,
         "context_denom": True,

@@ -37,6 +37,9 @@ def new_walk_accumulator():
         "ttl_wasted": 0.0,
         "assistant_turns": 0,
         "user_prompts": 0,
+        "current_turn_cost": 0.0,
+        "last_turn_cost": 0.0,
+        "last_step_cost": 0.0,
         "track_evictions": False,
         "track_user_prompts": False,
         "last_model": "",
@@ -113,4 +116,7 @@ def summarize_walk(acc, parent_cost):
         "first_ts": acc["first_ts"],
         "user_prompts": acc["user_prompts"],
         "assistant_turns": acc["assistant_turns"],
+        "last_turn_cost": (
+            acc["last_turn_cost"] if acc["user_prompts"] > 0 else acc["last_step_cost"]
+        ),
     }

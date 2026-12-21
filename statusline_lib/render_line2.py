@@ -12,7 +12,7 @@ from typing import NamedTuple
 from .agy import agy_quota_to_rate_limits, format_agy_cache, format_agy_quota
 from .badge import format_context
 from .burnrate import format_burn_rate
-from .costfmt import format_cache, format_ttl
+from .costfmt import format_cache, format_last_turn_cost, format_ttl
 from .fable_quota import format_fable_quota
 from .pace import format_quota
 from .prefs import pref_bool
@@ -150,6 +150,11 @@ def render_line2(flags, inputs):
         if flags["burn_rate"] and money
         else ""
     )
+    last_turn_summary = (
+        format_last_turn_cost(walk.get("last_turn_cost"))
+        if flags["last_turn_cost"] and money
+        else ""
+    )
     parts = [
         s
         for s in (
@@ -162,6 +167,7 @@ def render_line2(flags, inputs):
             inputs.day_budget_summary if money else "",
             burnrate_summary,
             inputs.cost_summary if money else "",
+            last_turn_summary,
             inputs.lines_summary if flags["lines"] else "",
         )
         if s

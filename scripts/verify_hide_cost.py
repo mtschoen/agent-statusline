@@ -38,6 +38,7 @@ def _walk():
         "output_cost": 1.26,
         "ttl_evictions": 2,
         "ttl_wasted": 0.58,
+        "last_turn_cost": 1.23,
     }
 
 
@@ -62,7 +63,7 @@ def check(failures):
     hidden = _line2(hide_cost=True)
 
     # Baseline: with money shown, the dollar figures are all present.
-    for needle in ("$99.00", "($1.95)", "($0.08)", "day:$5.00", "~$0.58"):
+    for needle in ("$99.00", "last $1.23", "($1.95)", "($0.08)", "day:$5.00", "~$0.58"):
         if needle not in shown:
             failures.append(f"money-shown line2 missing {needle!r}; got {shown!r}")
 

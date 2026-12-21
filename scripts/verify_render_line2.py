@@ -24,6 +24,7 @@ _WALK = {
     "output_cost": 0.00375,
     "ttl_evictions": 2,
     "ttl_wasted": 0.5,
+    "last_turn_cost": 0.85,
 }
 
 # All-zero walk: format_cache's own guard (read + write + input_t <= 0) makes
@@ -63,9 +64,27 @@ def _inputs(**overrides):
 def check_full_line_carries_every_field(failures):
     flags = resolve_flags(lambda f: "", None)
     rendered = render_line2(flags, _inputs())
-    for fragment in ("$2.50", "day $1.00", "+10/-2"):
+    for fragment in ("$2.50", "last $0.85", "day $1.00", "+10/-2"):
         if fragment not in rendered:
             failures.append(f"line 2 lost {fragment!r}: {rendered!r}")
+
+
+def check_last_turn_cost_compact_and_missing_key(failures):
+    flags = resolve_flags(lambda f: "", None)
+    flags["last_turn_cost"] = False
+    rendered_dropped = render_line2(flags, _inputs())
+    if "last $" in rendered_dropped:
+        failures.append(
+            f"last_turn_cost flag=False must suppress last_turn_cost: {rendered_dropped!r}"
+        )
+    walk_without_key = {k: v for k, v in _WALK.items() if k != "last_turn_cost"}
+    rendered_missing = render_line2(
+        resolve_flags(lambda f: "", None), _inputs(walk=walk_without_key)
+    )
+    if "last $" in rendered_missing:
+        failures.append(
+            f"missing last_turn_cost key must degrade cleanly: {rendered_missing!r}"
+        )
 
 
 def check_hide_cost_suppresses_every_dollar_figure(failures):
@@ -143,6 +162,7 @@ def check_rate_limits_render_quota_and_fable_pool(failures):
 def main():
     failures = []
     check_full_line_carries_every_field(failures)
+    check_last_turn_cost_compact_and_missing_key(failures)
     check_hide_cost_suppresses_every_dollar_figure(failures)
     check_hide_cost_reads_the_pref(failures)
     check_agy_payload_falls_back_to_per_turn_cache(failures)

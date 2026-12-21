@@ -34,6 +34,7 @@ DROP_ORDER = [
     "cache_hit",
     "quota_pace",
     "ttl_wasted",
+    "last_turn_cost",
     "burn_rate",
     "context_pct",
     "context_denom",

@@ -256,7 +256,12 @@ def _accumulate_assistant_turn(entry, acc, seen_ids):
     if model_id:
         acc["last_model"] = model_id
     rate_model = model_id or acc["last_model"]
-    acc["cost"] += _cost_for_turn(u, rate_model)
+    turn_cost = _cost_for_turn(u, rate_model)
+    acc["cost"] += turn_cost
+    if acc.get("track_user_prompts") and turn_cost > 0:
+        acc["current_turn_cost"] += turn_cost
+        acc["last_turn_cost"] = acc["current_turn_cost"]
+        acc["last_step_cost"] = turn_cost
     inp_rate, out_rate, read_mult = _price_row(rate_model, u)
     acc["read_cost"] += r * inp_rate * read_mult / 1_000_000.0
     acc["write_cost"] += _write_cost(u, inp_rate)
@@ -332,6 +337,7 @@ def _accumulate_user_prompt(entry, acc):
         return
     if is_agy_user_prompt(entry):
         acc["user_prompts"] += 1
+        acc["current_turn_cost"] = 0.0
         return
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
         return
@@ -340,6 +346,7 @@ def _accumulate_user_prompt(entry, acc):
     if not text or text.startswith("<local-command"):
         return
     acc["user_prompts"] += 1
+    acc["current_turn_cost"] = 0.0
 
 
 def walk_transcript(path, include_subagents=False):

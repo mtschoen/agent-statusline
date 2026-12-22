@@ -78,3 +78,31 @@ It runs the static render-budget guards, then measures a live client round trip
 against a real resident server (best of three medians of nine runs against the
 200 ms budget, overridable via `STATUSLINE_TEST_CLIENT_BUDGET_MS`) and repeats
 the measurement with an unreachable quota host.
+
+## Local aislop gate
+
+After building and linking `$scanner_dir` at `.aislop/fork-commit` (see
+`AGENTS.md`), verify the local gate matches the direct CI binary, scans >= 20
+files, and meets the `.aislop/config.yml` floor of 90.
+
+Bash:
+
+```sh
+test "$(git -C "$scanner_dir" rev-parse HEAD)" = "$(tr -d '[:space:]' < .aislop/fork-commit)"
+npm run lint:aislop -- --json
+node "$scanner_dir/dist/cli.js" ci . --json
+./node_modules/.bin/aislop scan . --json
+```
+
+PowerShell:
+
+```powershell
+if ((git -C $scannerDir rev-parse HEAD).Trim() -ne (Get-Content .aislop/fork-commit -Raw).Trim()) { throw 'Pin mismatch' }
+npm run lint:aislop -- --json
+node "$scannerDir/dist/cli.js" ci . --json
+& .\node_modules\.bin\aislop.cmd scan . --json
+```
+
+Check missing-setup handling and re-linking: remove `node_modules` (or run
+`npm ci --ignore-scripts`), confirm `npm run lint:aislop` exits non-zero even
+when a global `aislop` is on `PATH`, then re-run `npm install --no-save --package-lock=false --ignore-scripts --install-links=false "$scanner_dir"` and confirm `npm run lint:aislop` passes again. Audit both `npm audit` here and `npx -y "$pm" audit` inside `"$scanner_dir"`.

@@ -56,21 +56,43 @@ This project uses **aislop** as a deterministic quality gate for AI-written code
 (narrative comments, swallowed exceptions, `as any`, dead stubs, oversized
 functions, etc.) across TS/JS, Python, Go, Rust, Ruby, PHP, Java, and C#.
 
-`aislop` is installed globally on this machine (pinned to the fork
-`mtschoen/aislop`, which adds C#/roslynator support). Call the installed binary
-directly - do NOT use `npx aislop`, which pulls upstream from npm with no C#
-support:
+CI builds the canonical fork (`https://gitea.fleet.sticktoitive.net/schoen/aislop.git`)
+at the exact commit in `.aislop/fork-commit` outside this checkout; registry
+publishing is retired. Set up the same commit-built scanner locally outside the
+repo (so aislop does not scan its own source), then link it into `node_modules/`
+so `npm run lint:aislop` and `.claude/settings.json` (`node_modules/.bin/aislop`)
+use the exact same CLI as CI:
 
-- **Before declaring work complete**, run `aislop scan .` and address findings.
-- **Before committing**, run `aislop scan --staged` (staged files only).
-- `aislop fix` auto-clears mechanical issues (formatting, unused imports, dead
-  code); `aislop fix --claude` hands the rest back with full context.
-- `aislop ci .` is the gate - exits non-zero if the score drops below the
-  threshold in `.aislop/config.yml`. Treat a failing gate like a failing test.
+```sh
+commit=$(tr -d '[:space:]' < .aislop/fork-commit)
+git clone https://gitea.fleet.sticktoitive.net/schoen/aislop.git "$scanner_dir"
+git -C "$scanner_dir" checkout "$commit"
+test "$(git -C "$scanner_dir" rev-parse HEAD)" = "$commit"
+pm=$(node -p 'require(process.argv[1]).packageManager' "$scanner_dir/package.json")
+(cd "$scanner_dir" && npx -y "$pm" install --prefer-offline --frozen-lockfile)
+npm install --no-save --package-lock=false --ignore-scripts --install-links=false "$scanner_dir"
+```
+
+Keep `$scanner_dir` at an absolute path outside this checkout and leave it in
+place while linked; it requires the Node version in `$scanner_dir/package.json`
+`engines.node`. Do NOT use `npx aislop` (pulls upstream) or a global floating
+install. `npm ci` alone does not install the scanner: after `npm ci`, removing
+`$scanner_dir`, or updating `.aislop/fork-commit`, re-checkout/rebuild
+`$scanner_dir` and re-run the `npm install --no-save ...` link command. Before
+reporting local gate results, verify `git -C "$scanner_dir" rev-parse HEAD`
+matches `.aislop/fork-commit`.
+
+- **Before declaring work complete**, run `node_modules/.bin/aislop scan .` and address findings.
+- **Before committing**, run `node_modules/.bin/aislop scan --staged` (staged files only).
+- `node_modules/.bin/aislop fix` auto-clears mechanical issues (formatting, unused imports, dead
+  code); `node_modules/.bin/aislop fix --claude` hands the rest back with full context.
+- `npm run lint:aislop` (runs `node node_modules/aislop/dist/cli.js ci .`) is
+  the gate - exits non-zero if local setup is missing or the score drops below
+  the threshold in `.aislop/config.yml`. Treat a failing gate like a failing test.
 - **Restructure first; suppress only a proven false positive.** When a finding
   is real, fix the code. When the rule is provably wrong about this repo (read
-  the rule in `node_modules/@schoen/aislop/dist/` before deciding), use the
-  narrowest mechanism that exists: an inline
+  the rule in `node_modules/aislop/dist/` or `$scanner_dir/src/` before
+  deciding), use the narrowest mechanism that exists: an inline
   `# aislop-ignore-next-line <rule> -- <one-line reason>` directive on the one
   offending line, never a repo-wide `rules:` entry and never a lowered
   `failBelow`. Every such site must state why. Directive sites today: two Python
@@ -82,22 +104,12 @@ support:
   silence nothing, so it prints 3. A rise in that count means a new
   suppression.
 - The pinned fork gate scores 95 against a floor of 90, with fourteen
-  `complexity/file-too-large` findings. Check `aislop ci .` before pushing
-  anything that adds a file or grows one past 400 lines.
-
-To refresh the pinned binary after new commits land on the fork branch:
-`pnpm add -g --allow-build=aislop "github:mtschoen/aislop#schoen/main"`
-
-**New npm advisories can fail the CI gate even when local aislop passes
-(2026-08-03, PR #29):** the CI container's security engine reads `npm audit`
-against the lockfile, while the local engine may not surface the same
-findings. A fresh advisory on any transitive dep of `@schoen/aislop` then
-drops the CI score below `failBelow` with no local warning (observed: 91 ->
-70). Before pushing, run BOTH `aislop ci .` (the installed fork CLI used for
-local checks; CI builds the commit in `.aislop/fork-commit`) and `npm audit`;
-fix new findings via the `overrides` playbook in `package.json` (issue #23):
-bump each entry to the lowest published version outside the advisory range,
-then `npm install` to refresh the lockfile.
+  `complexity/file-too-large` findings. Check `npm run lint:aislop` before
+  pushing anything that adds a file or grows one past 400 lines.
+- **Dependency audits:** `npm audit` in this repo only covers the minimal
+  devtools manifest; audit the scanner's actual dependency tree inside
+  `"$scanner_dir"` with its pinned pnpm (`npx -y "$pm" audit`). See `SMOKE.md`
+  for Bash/PowerShell parity checks.
 
 ## kimi-code: the source checkout runs ahead of releases
 

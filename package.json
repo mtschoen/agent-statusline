@@ -2,26 +2,9 @@
   "name": "agent-statusline-devtools",
   "version": "0.0.0",
   "private": true,
-  "description": "Dev-tooling only (NOT the application, NOT published). The statusline app is Python (installed via install.py / install.sh). This manifest pins the local aislop AI-slop tool so per-edit hooks can run a lockfile-integrity-verified binary (node_modules/.bin/aislop) instead of `npx --yes aislop@x` against the live registry. CI separately builds the fork commit in .aislop/fork-commit. The local package is the @schoen/aislop fork build (adds C#/roslynator + newer rules), served from the self-hosted Gitea npm registry (see .npmrc). Install with `npm ci --ignore-scripts`.",
+  "description": "Dev-tooling only (NOT the application, NOT published). The statusline app is Python (installed via install.py / install.sh). Local aislop runs from the fork commit pinned in .aislop/fork-commit: clone and build the fork outside this repo, then link it locally with `npm install --no-save --package-lock=false --ignore-scripts --install-links=false <scanner-dir>` (see AGENTS.md and SMOKE.md).",
   "license": "MIT",
   "scripts": {
-    "lint:aislop": "aislop ci ."
-  },
-  "devDependencies": {
-    "@schoen/aislop": "0.12.3"
-  },
-  "overridesComment": "Patched TRANSITIVE dependencies of @schoen/aislop (dev tooling only). Advisory floors verified with npm audit and registry metadata 2026-12-02: tar 8.0.2 (GHSA-25mm-r35j-6hgm through GHSA-9hmx-4f52-v64x), cross-spawn 7.1.1 (GHSA-ghv9-86vm-4v8m and GHSA-w3gc-668g-rf8f), ws 8.23.0 (GHSA-37g9-w4hg-h9qr), fast-uri 3.1.9 (GHSA-hrr3-gc8f-f4qj and later advisories), adm-zip 0.6.1 (seven advisories), hono 4.13.16 (GHSA-hxh3-vqpv-xpqv through GHSA-4m76-xfj5-7975), ip-address 10.7.4 (GHSA-j6r3-76f7-8jcv and GHSA-h3mg-xc3c-68pw), smol-toml 1.9.0 (GHSA-7w5x-hrqm-74c2, GHSA-r4xh-jqrq-34v2). Exact lowest patched versions keep the security refresh narrow. Drop an entry once the fork's dependency range excludes vulnerable versions.",
-  "overrides": {
-    "tar": "8.0.2",
-    "cross-spawn": "7.1.1",
-    "ws": "8.23.0",
-    "fast-uri": "3.1.9",
-    "adm-zip": "0.6.1",
-    "hono": "4.13.16",
-    "@hono/node-server": "^2.0.5",
-    "body-parser": "^2.2.3",
-    "ip-address": "10.7.4",
-    "smol-toml": "1.9.0",
-    "qs": "^6.16.0"
+    "lint:aislop": "node node_modules/aislop/dist/cli.js ci ."
   }
 }

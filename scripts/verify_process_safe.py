@@ -407,15 +407,33 @@ def _check_spawn_detached_explicit_stdio_and_env(failures):
         failures.append(f"spawn_detached forwarding failed: {kw!r}")
 
 
+def _cp1252_locale_popen(stdout_bytes, stderr_bytes):
+    """A Popen stand-in for a Windows host whose locale codec is cp1252.
+
+    ``communicate`` decodes the injected bytes with the codec run_captured asked
+    Popen for, falling back to the simulated locale's strict cp1252, so the
+    check is the same on every host whatever its real code page is.
+    """
+
+    def popen(command, **kwargs):
+        codec = kwargs.get("encoding") or "cp1252"
+        handler = kwargs.get("errors") or "strict"
+        return _FakeProcess(
+            lambda: (
+                stdout_bytes.decode(codec, handler),
+                stderr_bytes.decode(codec, handler),
+            )
+        )
+
+    return popen
+
+
 def _check_decodes_child_output_as_utf8(failures):
-    # The child writes raw UTF-8 bytes (plus one invalid byte) regardless of the
-    # parent's locale, so a locale-default decode (cp1252 on Windows) mangles it.
-    script = (
-        "import sys;"
-        "sys.stdout.buffer.write(bytes.fromhex('636166c3a920e29883ff'));"
-        "sys.stderr.buffer.write(bytes.fromhex('c3bc626572'))"
-    )
-    result = run_captured([_PY, "-c", script], timeout=_TIMEOUT)
+    # UTF-8 bytes plus one byte that is invalid in UTF-8 on stdout.
+    stdout_bytes = bytes.fromhex("636166c3a920e29883ff")
+    stderr_bytes = bytes.fromhex("c3bc626572")
+    with _mock_popen(_cp1252_locale_popen(stdout_bytes, stderr_bytes)):
+        result = run_captured(["ignored"], timeout=_TIMEOUT)
     expected_stdout = "caf" + chr(0xE9) + " " + chr(0x2603) + chr(0xFFFD)
     if result.stdout != expected_stdout:
         failures.append(f"run_captured stdout not decoded as utf-8: {result.stdout!r}")

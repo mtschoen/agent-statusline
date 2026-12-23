@@ -22,8 +22,9 @@
 #   process_safe carries the same fix now -- reconcile on the next re-vendor.
 # - run_captured decodes the child's output as UTF-8 with errors="replace"
 #   instead of the locale default (cp1252 on Windows), which mangled non-ASCII
-#   output. Not yet ported upstream (agent-statusline#64): port it to
-#   schoen-lab's process_safe and re-vendor with the new SHA to reconcile.
+#   output (agent-statusline#64). Upstream has the same default since schoen-lab
+#   commit 679af2a0fac53f15402c61362901b3b366aac3dc -- reconcile on the next
+#   re-vendor.
 # - run_captured isolates the child in its own process group (new session on
 #   POSIX, CREATE_NEW_PROCESS_GROUP on Windows) and the timeout path kills the
 #   whole tree (_kill_process_tree: killpg / taskkill /T) rather than only the

@@ -24,6 +24,10 @@ user has installed one, also works.)
 Commands: `list` · `get <key>` · `set <key> <value>` · `reset <key>` · `path`.
 `reset` drops the override so the env/default shows again.
 
+`quota-reset set <weekly|fable> <time>` / `quota-reset clear <weekly|fable>`
+repairs a mid-window quota reset this host did not see (unix seconds, or ISO
+8601 with an offset).
+
 ## Keys
 
 | key | values | controls |

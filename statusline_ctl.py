@@ -12,6 +12,10 @@ Usage:
   statusline-ctl set   <key> <value>  write a live override
   statusline-ctl reset <key>          drop the override (fall back to env/default)
   statusline-ctl path                 print the prefs file path
+  statusline-ctl quota-reset set <weekly|fable> <time>
+  statusline-ctl quota-reset clear <weekly|fable>
+                                      repair a missed mid-window quota reset
+                                      (unix seconds or ISO 8601 with offset)
   statusline-ctl server status         resident server pid, port, version, uptime
   statusline-ctl server stop           ask the resident server to shut down
   statusline-ctl server restart        stop it, then start a fresh one
@@ -47,6 +51,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from statusline_lib.prefs import load_prefs, pref, prefs_path
 from statusline_lib.process_safe import ProcessTimeout, run_captured
+from statusline_lib.quota_reset_cli import run as run_quota_reset
 from statusline_lib.server_control import (
     request_shutdown,
     request_status,
@@ -266,6 +271,12 @@ def _cmd_path(_args):
     return 0
 
 
+def _cmd_quota_reset(args):
+    code, message = run_quota_reset(args)
+    print(message, file=sys.stderr if code else sys.stdout)
+    return code
+
+
 def _usage_error(form):
     keys = ", ".join(SETTINGS)
     print(f"usage: statusline-ctl {form}\nkeys: {keys}", file=sys.stderr)
@@ -380,6 +391,7 @@ _COMMANDS = {
     "reset": _cmd_reset,
     "path": _cmd_path,
     "server": _cmd_server,
+    "quota-reset": _cmd_quota_reset,
 }
 
 
@@ -391,7 +403,7 @@ def main(argv=None):
     command = _COMMANDS.get(argv[0])
     if command is None:
         print(f"error: unknown command {argv[0]!r}", file=sys.stderr)
-        return _usage_error("<list|get|set|reset|path|server> ...")
+        return _usage_error("<list|get|set|reset|path|server|quota-reset> ...")
     return command(argv[1:])
 
 

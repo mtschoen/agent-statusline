@@ -50,6 +50,7 @@ FABLE_POOL = "fable"
 _RESET_DROP_POINTS = 2.0
 _MAX_SOURCES = 64
 _HOUR_SECONDS = 3600.0
+_WEEK_SECONDS = 7 * 86400
 _LOCKS = {WEEKLY_POOL: threading.Lock(), FABLE_POOL: threading.Lock()}
 
 
@@ -80,6 +81,11 @@ def _read_entry(pool):
     if pool not in pools:
         pools = _read_pools(_history_path(WEEKLY_POOL))
     return pools.get(pool, {})
+
+
+def _write_entry(pool, entry):
+    path = _history_path(pool)
+    write_ttl_cache(path, {"pools": {**_read_pools(path), pool: entry}})
 
 
 def _valid_entry(entry):
@@ -137,9 +143,25 @@ def record_sample(pool, source, util, resets_at_unix, now_unix):
         else:
             entry = stored
             _advance(entry, source, util, now_unix)
-        path = _history_path(pool)
-        write_ttl_cache(path, {"pools": {**_read_pools(path), pool: entry}})
+        _write_entry(pool, entry)
         return entry.get("effective_start_unix")
+
+
+def set_effective_start(pool, start_unix, now_unix):
+    """Set (or, with None, clear) the current window's reset time by hand.
+    Returns None, or why nothing was written. No source is marked post-reset,
+    so each one qualifies on its next changed sample, as after a detection."""
+    with _LOCKS[pool]:
+        entry = _read_entry(pool)
+        if not _valid_entry(entry) or entry["resets_at"] <= now_unix:
+            return "no current window recorded on this host yet"
+        window_start = entry["resets_at"] - _WEEK_SECONDS
+        if start_unix is not None and not window_start <= start_unix <= now_unix:
+            return "the time must be inside the current window and not in the future"
+        entry["effective_start_unix"] = start_unix
+        entry["post_reset_sources"] = []
+        _write_entry(pool, entry)
+    return None
 
 
 def record_weekly_rate_limits(rate_limits, session_id, now_unix):

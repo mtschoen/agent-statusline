@@ -172,6 +172,13 @@ identity); fields are omitted when their data isn't available:
   starts a new history; earlier or already-past deadlines are ignored. Fable
   caches its displayed percentage and pace start together.
 
+  Detection is per machine, so a host with no live session at the drop keeps
+  measuring from the window start. Repair it with
+  `python statusline_ctl.py quota-reset set <weekly|fable> <time>` (unix
+  seconds, or ISO 8601 with an offset) or `quota-reset clear <weekly|fable>`.
+  As after a detected drop, a session shows weekly pace again once its reading
+  changes; the Fable field follows at its next quota refresh.
+
   The trailing-24h current-rate estimator was chosen empirically: a backtest
   (`scripts/backtest_pace.py`) replays candidate estimators against
   reconstructed historical windows, and trailing-24h was by far the most stable

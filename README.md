@@ -160,7 +160,8 @@ identity); fields are omitted when their data isn't available:
   the window start, and the current-rate calibration counts only post-reset
   spend (the hour straddling the drop is excluded). The
   weekly pool and the Fable pool each keep a small history in
-  `~/.claude/.statusline-quota-history.json`: the window's reset time, the
+  `~/.claude/.statusline-quota-history.json` (weekly) and
+  `~/.claude/.statusline-quota-history-fable.json` (Fable): the window's reset time, the
   highest utilization since the last reset, and the last value each source
   (a session id, or the dashboard for Fable) reported. The first same-window
   reset needs a drop of at least two points in a known source's own value.

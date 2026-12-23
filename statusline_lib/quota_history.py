@@ -7,7 +7,11 @@ module keeps a tiny persisted history per pool (the window's reset time, the
 highest utilization seen since the last reset, the last value each source
 reported) so the pace code can measure from the moment the reset was seen.
 
-State file: `<app_dir>/.statusline-quota-history.json`
+State files, one per pool so a slow Fable write never delays the weekly
+sample on the render path: `<app_dir>/.statusline-quota-history.json` (weekly)
+and `<app_dir>/.statusline-quota-history-fable.json` (Fable). Until the Fable
+file holds an entry, the one in the weekly file (the earlier shared layout) is
+read. Both files have the same shape:
 
     {"pools": {"<pool>": {"resets_at": <int, rounded to the minute>,
                           "effective_start_unix": <float or null>,
@@ -46,11 +50,12 @@ FABLE_POOL = "fable"
 _RESET_DROP_POINTS = 2.0
 _MAX_SOURCES = 64
 _HOUR_SECONDS = 3600.0
-_LOCK = threading.Lock()
+_LOCKS = {WEEKLY_POOL: threading.Lock(), FABLE_POOL: threading.Lock()}
 
 
-def _history_path():
-    return os.path.join(app_dir(), ".statusline-quota-history.json")
+def _history_path(pool):
+    suffix = "-fable" if pool == FABLE_POOL else ""
+    return os.path.join(app_dir(), f".statusline-quota-history{suffix}.json")
 
 
 def _is_number(value):
@@ -61,11 +66,20 @@ def _minute(unix_time):
     return round(unix_time / 60.0) * 60
 
 
-def _read_pools():
+def _read_pools(path):
     """The stored {pool: entry} dict; {} when absent, torn or the wrong shape."""
-    state = read_raw_cache(_history_path())
+    state = read_raw_cache(path)
     pools = state.get("pools") if state else None
     return pools if isinstance(pools, dict) else {}
+
+
+def _read_entry(pool):
+    """The pool's stored entry from its own file, else from the weekly file
+    (where every pool used to live); {} when neither has one."""
+    pools = _read_pools(_history_path(pool))
+    if pool not in pools:
+        pools = _read_pools(_history_path(WEEKLY_POOL))
+    return pools.get(pool, {})
 
 
 def _valid_entry(entry):
@@ -106,9 +120,8 @@ def record_sample(pool, source, util, resets_at_unix, now_unix):
     window = _minute(resets_at_unix)
     if resets_at_unix <= now_unix:
         return None
-    with _LOCK:
-        pools = _read_pools()
-        stored = pools.get(pool, {})
+    with _LOCKS[pool]:
+        stored = _read_entry(pool)
         known = _valid_entry(stored)
         if known and window < stored["resets_at"]:
             return None
@@ -124,8 +137,8 @@ def record_sample(pool, source, util, resets_at_unix, now_unix):
         else:
             entry = stored
             _advance(entry, source, util, now_unix)
-        pools[pool] = entry
-        write_ttl_cache(_history_path(), {"pools": pools})
+        path = _history_path(pool)
+        write_ttl_cache(path, {"pools": {**_read_pools(path), pool: entry}})
         return entry.get("effective_start_unix")
 
 
@@ -144,7 +157,7 @@ def record_weekly_rate_limits(rate_limits, session_id, now_unix):
 def effective_window_start(pool, resets_at_unix, period_seconds, source=None):
     """Unix time pace is measured from, or None for an ineligible source."""
     window_start = resets_at_unix - period_seconds
-    entry = _read_pools().get(pool, {}) if pool else {}
+    entry = _read_entry(pool) if pool else {}
     if not _valid_entry(entry) or entry["resets_at"] != _minute(resets_at_unix):
         return window_start
     start = entry.get("effective_start_unix")

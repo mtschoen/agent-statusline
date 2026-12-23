@@ -607,9 +607,8 @@ verified against the kimi-code source:
   (float fraction: 0.047 == 4.7%), `contextTokens`, `maxContextTokens`,
   `sessionId`, `version`. There is NO cost/cache/transcript/rate-limit data, so none of
   the Claude-specific columns (cache, TTL, cost, burn rate, quota, beacon)
-  can exist for kimi — same structural limitation as Antigravity's
-  transcript situation, but here even the session-cumulative fields are
-  absent from the payload itself.
+  can exist for kimi: even the session-cumulative fields are absent from the
+  payload itself.
 
 What renders, left to right: the `[N sessions]` badge (shared SWR-cached
 session count, including concurrent Kimi TUI sessions), `(branch)` from the
@@ -647,10 +646,12 @@ payload doesn't carry, all handled in `statusline_lib/agy.py`:
   that provider's windows, which could hide the single most-utilized window
   entirely when it was paired with a low-utilization sibling from the same
   provider - comparing window-to-window per horizon means the hottest number
-  in each slot can never be hidden.) Both windows use the same **payload-only**
-  extrapolation the `5h:` window uses everywhere (`util / elapsed-so-far`
-  projected to the window length) - agy's `wk:` window does NOT get Claude's
-  trailing-24h current-rate forecast (see below for why).
+  in each slot can never be hidden.) The `5h:` window uses the same
+  **payload-only** extrapolation it uses everywhere (`util / elapsed-so-far`
+  projected to the window length). The `wk:` window uses the same weekly pace
+  math as Claude's, fed by an hourly spend walk limited to the winning pool
+  (`gemini` or `3p`), so it needs `agent-walker`. agy windows do not take part
+  in mid-window reset detection.
 - **Model badge** - Gemini ids (`"Gemini 3.5 Flash (High)"`) get their own
   family entry: `flash` (bright yellow) and `pro` (bright magenta) are colored
   distinctly, matching the per-family palette the Claude/Qwen badges use. The
@@ -662,10 +663,11 @@ payload doesn't carry, all handled in `statusline_lib/agy.py`:
 - **Terminal width** - agy carries `terminal_width` in the payload instead of
   setting a `$COLUMNS` env var. It's used as the compact-mode width fallback
   only when `$COLUMNS` is unset; `$COLUMNS` always wins when both are present.
-- **Cache (reduced)** - a muted `turn` label followed by a per-**turn**
+- **Cache (per-turn fallback)** - a muted `turn` label followed by a per-**turn**
   `reads / writes / hit%` field from `context_window.current_usage`, with no
-  `$` figures (agy has no per-Mtok rate to price tokens at). This is a
-  fallback for the session-cumulative field below, gated specifically on the
+  `$` figures. It shows only while the session-cumulative field (below) has
+  nothing to show, for example before a readable brain transcript exists, and
+  is gated specifically on the
   payload self-identifying as Antigravity (`product == "antigravity"`) - it
   does **not** fire generically whenever the transcript walk finds nothing.
   An earlier version used the latter trigger and was a truthfulness bug: any
@@ -677,36 +679,29 @@ payload doesn't carry, all handled in `statusline_lib/agy.py`:
   label itself, so even in the one payload shape that's allowed to reach this
   fallback, the render can't be misread as the cumulative figure.
 
-**Why the rest can't exist.** Antigravity's brain transcripts
-(`~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`)
-carry **zero usage or cost data** - verified empirically by inspecting a real
-transcript file, not inferred. Every Claude-specific feature built on walking
-those files is therefore structurally impossible for agy, not just
-unimplemented:
+**What the brain transcript adds.** agy writes a per-session transcript to
+`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`
+(the payload's `transcript_path` can omit the `-cli`; the status line repairs
+it). Its `PLANNER_RESPONSE` lines carry a timestamp, a model and token counts,
+handled in `statusline_lib/agy_transcript.py`, and feed the same walks Claude
+transcripts do:
 
-- **Session-cumulative cache** (the Claude/Qwen `reads ($R) / writes ($W) /
-  hit%` column, summed across the whole session + subagent transcripts) - the
-  walk that builds it finds nothing, hence the reduced per-turn fallback above.
-- **TTL eviction detection** (`⚠ TTL:N (~$X.XX)`) - eviction detection reads
-  consecutive turns' cache read/write pairs from the transcript; there are no
-  turns to read.
-- **Weekly trailing-rate forecast** - Claude's `wk:` window blends a
-  cumulative-pace number with a trailing-24h current-rate forecast calibrated
-  from an hourly walk of local transcripts (`pace._pace_hourly_cached`). agy's
-  quota render uses the plain payload-only extrapolation for both windows
-  instead (see Quota above).
-- **Cost, subagent cost split, burn rate ($/min), daily budget** - all derived
-  from either `cost.total_cost_usd` (a field agy's payload doesn't carry) or
-  the transcript walk's per-turn cost accumulation (no turns to accumulate).
-- **Progress-beacon calibration** - the bias factor is derived from historical
-  `(begin, end)` beacon pairs in local transcripts; with no transcript data to
-  scan, no calibration is possible (a live beacon can still render if the
-  agent emits `<progress-beacon>` blocks - only the calibration multiplier is
-  unavailable).
+- **Session-cumulative cache, cost and turn counts** - the `reads ($R) /
+  writes ($W) / hit%` column, per-turn and session cost (priced from the
+  statusline's own rate table, since agy's payload has no `cost`) and elapsed
+  session time.
+- **Burn rate, daily budget and weekly pace** - spend walks include the brain
+  transcripts.
+- **Progress beacons** - the live beacon is read from the transcript.
 
-None of this is a gap that transcript-walker changes on our side could close -
-it would require Antigravity itself to start writing usage/cost data into its
-transcript logs.
+Limits:
+
+- Session totals cover the session's own transcript only; there is no agy
+  subagent transcript discovery.
+- TTL eviction detection (`⚠ TTL:N (~$X.XX)`) needs cache-write token counts
+  (`cache_creation_tokens`), so it stays silent for transcripts without them.
+- The calibrated-ETA multiplier comes from `agent-walker beacons-history`,
+  which the statusline does not point at the brain directory.
 
 ### Pi extension
 

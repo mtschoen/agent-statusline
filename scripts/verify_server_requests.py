@@ -36,6 +36,7 @@ _HOME = tempfile.mkdtemp(prefix="verify-server-requests-")
 atexit.register(shutil.rmtree, _HOME, ignore_errors=True)
 os.environ["HOME"] = _HOME
 os.environ["USERPROFILE"] = _HOME
+os.environ.pop("CLAUDE_CONFIG_DIR", None)
 os.environ["CLAUDE_STATE_DIR"] = os.path.join(_HOME, "state")
 os.environ["STATUSLINE_PREFS_PATH"] = os.devnull
 

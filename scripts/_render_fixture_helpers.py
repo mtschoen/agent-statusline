@@ -46,7 +46,8 @@ def build_fixture_home(root, n_sessions=8, turns_per_session=40):
 
 def isolate_home(prefix):
     """Point HOME, USERPROFILE, CLAUDE_STATE_DIR and the prefs path at a fresh
-    temp directory, removed at exit, and return it.
+    temp directory, removed at exit, and return it. CLAUDE_CONFIG_DIR is
+    dropped, because it outranks the home for every Claude path.
 
     Call this BEFORE importing statusline_lib. Several of its modules resolve
     app_dir()-based paths at import time, and a render reaches the prefs file,
@@ -58,6 +59,7 @@ def isolate_home(prefix):
     atexit.register(shutil.rmtree, home, ignore_errors=True)
     os.environ["HOME"] = home
     os.environ["USERPROFILE"] = home
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
     os.environ["CLAUDE_STATE_DIR"] = os.path.join(home, "state")
     os.environ["STATUSLINE_PREFS_PATH"] = os.devnull
     return home

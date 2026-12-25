@@ -239,6 +239,7 @@ def _clean_test_environment(home_directory):
     environment.pop("STATUSLINE_PLATFORM", None)
     environment.pop("ANTIGRAVITY_AGENT", None)
     environment.pop("ANTIGRAVITY_CONVERSATION_ID", None)
+    environment.pop("CLAUDE_CONFIG_DIR", None)
     environment["HOME"] = home_directory
     environment["USERPROFILE"] = home_directory
     return environment
@@ -279,6 +280,26 @@ def _check_platform_routing(failures, bash_bin, probe_path):
             )
             if not os.path.exists(cache_file):
                 failures.append(f"{label} should write cache to {cache_file}")
+
+
+def _check_config_directory_routing(failures, bash_bin, probe_path):
+    """CLAUDE_CONFIG_DIR holds the cache for Claude, and only for Claude."""
+    cases = [
+        ("claude default", "", True),
+        ("claude-arg", "--statusline-platform claude", True),
+        ("qwen-arg", "--statusline-platform qwen", False),
+    ]
+    for label, extra_args, moves in cases:
+        with tempfile.TemporaryDirectory(prefix=_HOME_DIR_PREFIX) as home_dir:
+            config_dir = os.path.join(home_dir, "alternate").replace("\\", "/")
+            env = _clean_test_environment(home_dir)
+            env["CLAUDE_CONFIG_DIR"] = config_dir
+            _run_probe(env, probe_path, bash_bin, extra_args=extra_args)
+            cache_file = os.path.join(config_dir, ".statusline-interpreter-cache")
+            if os.path.exists(cache_file) != moves:
+                failures.append(f"{label}: cache under CLAUDE_CONFIG_DIR != {moves}")
+            if moves and os.path.exists(os.path.join(home_dir, ".claude")):
+                failures.append(f"{label}: should not create ~/.claude")
 
 
 def _check_wrapper_routing(failures, bash_bin):
@@ -357,6 +378,7 @@ def check(failures):
     _check_cache_expiry(failures, bash_bin, probe_path)
     _check_corrupt_cache_degrades(failures, bash_bin, probe_path)
     _check_platform_routing(failures, bash_bin, probe_path)
+    _check_config_directory_routing(failures, bash_bin, probe_path)
     _check_wrapper_routing(failures, bash_bin)
 
 

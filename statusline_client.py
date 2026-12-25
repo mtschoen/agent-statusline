@@ -115,7 +115,6 @@ _PLATFORM_APP_DIR_PARTS = {
     "antigravity": (".gemini", "antigravity-cli"),
     "qwen": (".qwen",),
     "kimi": (".kimi-code",),
-    "claude": (".claude",),
 }
 
 # The socket constructor, as a module-level seam: a test injects one that
@@ -145,9 +144,11 @@ def platform_name():
 
 def application_directory():
     """This client's copy of base.app_dir(): the harness configuration
-    directory, defaulting to ~/.claude. Kept identical line for line, because a
+    directory, defaulting to Claude's. Kept identical line for line, because a
     directory the two disagree about is a server.json the client never finds."""
     platform = platform_name()
+    if platform == "claude":
+        return _support().claude_directory()
     if platform in _PLATFORM_APP_DIR_PARTS:
         return os.path.join(os.path.expanduser("~"), *_PLATFORM_APP_DIR_PARTS[platform])
 
@@ -162,7 +163,7 @@ def application_directory():
         ) and os.path.exists(os.path.join(home, ".claude")):
             return os.path.join(home, ".claude")
         return os.path.join(home, ".gemini", "antigravity-cli")
-    return os.path.join(os.path.expanduser("~"), ".claude")
+    return _support().claude_directory()
 
 
 def state_directory():

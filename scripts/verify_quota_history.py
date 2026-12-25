@@ -27,7 +27,7 @@ _HOUR = 3600.0
 _WEEK = 7 * 86400
 _RESETS_AT = 1_800_000_000.0
 _OLD_TEXT = f"{100 * 114.5 / 40 - 168:+.1f}h"
-_PATCHED_ENV = ("HOME", "USERPROFILE", "STATUSLINE_PLATFORM")
+_PATCHED_ENV = ("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "STATUSLINE_PLATFORM")
 
 
 @contextlib.contextmanager
@@ -36,6 +36,7 @@ def _isolated_home():
     with tempfile.TemporaryDirectory(prefix="quota-history-test-") as home:
         os.environ["HOME"] = home
         os.environ["USERPROFILE"] = home
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
         os.environ.pop("STATUSLINE_PLATFORM", None)
         try:
             yield home

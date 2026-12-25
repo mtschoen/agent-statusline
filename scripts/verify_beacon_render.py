@@ -24,6 +24,7 @@ import contextlib
 
 import statusline_lib.beacon as _beacon_mod
 import statusline_lib.beacon_anchors as _anchors_mod
+from scripts._install_stubs import fake_home
 from statusline_lib.beacon import (
     _compute_objective_drift,
     _find_beacon_anchors,
@@ -317,7 +318,8 @@ def _check_format_clock_and_elapsed(failures):
 def main():
     failures = []
     _check_compute_objective_drift(failures)
-    _check_find_session_jsonl(failures)
+    with fake_home():
+        _check_find_session_jsonl(failures)
     _check_iter_beacons_in_text(failures)
     _check_iter_assistant_beacons(failures)
     _check_apply_beacon_eta_parse(failures)

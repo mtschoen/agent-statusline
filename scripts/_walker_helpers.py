@@ -19,7 +19,9 @@ def fake_expanduser_for(tmp, original):
 
 
 def save_walker_state():
-    return {
+    """Snapshot what the checks patch, then drop CLAUDE_CONFIG_DIR, which would
+    outrank their fake home. restore_walker_state() puts it back."""
+    state = {
         "shutil_which": walker_module.shutil.which,
         "os_path_isfile": walker_module.os.path.isfile,
         "os_path_isdir": walker_module.os.path.isdir,
@@ -29,6 +31,8 @@ def save_walker_state():
         "roots_config_path": walker_module._WALKER_ROOTS_CONFIG_PATH,
         "os_path_expanduser": walker_module.os.path.expanduser,
     }
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
+    return state
 
 
 def restore_walker_state(state):

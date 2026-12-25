@@ -48,7 +48,7 @@ elif [ "$_PLATFORM" = "qwen" ]; then
 elif [ "$_PLATFORM" = "kimi" ]; then
   _APP_DIR="$_HOME/.kimi-code"
 elif [ "$_PLATFORM" = "claude" ]; then
-  _APP_DIR="$_HOME/.claude"
+  _APP_DIR="${CLAUDE_CONFIG_DIR:-$_HOME/.claude}"
 elif [ "${ANTIGRAVITY_AGENT:-}" = "1" ] || [ -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then
   if [ ! -d "$_HOME/.gemini/antigravity-cli" ] && [ -d "$_HOME/.claude" ]; then
     _APP_DIR="$_HOME/.claude"
@@ -56,7 +56,7 @@ elif [ "${ANTIGRAVITY_AGENT:-}" = "1" ] || [ -n "${ANTIGRAVITY_CONVERSATION_ID:-
     _APP_DIR="$_HOME/.gemini/antigravity-cli"
   fi
 else
-  _APP_DIR="$_HOME/.claude"
+  _APP_DIR="${CLAUDE_CONFIG_DIR:-$_HOME/.claude}"
 fi
 
 if [ -n "${CLAUDE_STATE_DIR:-}" ]; then

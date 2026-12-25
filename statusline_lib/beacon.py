@@ -16,9 +16,9 @@ import os
 from datetime import datetime, timezone
 
 from .agy_transcript import antigravity_brain_transcript
-from .base import GREEN, RED, RESET, YELLOW, app_dir
+from .base import GREEN, RED, RESET, YELLOW, app_dir, claude_directory
 from .beacon_anchors import latest_beacon_payload_from_state
-from .beacon_cache import _beacons_latest_cached
+from .beacon_cache import _beacons_latest_cached, projects_root_flags
 from .server_jobs import request_refresh
 from .transcript_summaries import summary_for
 from .walker import _walker_subcommand
@@ -93,7 +93,8 @@ def _find_session_jsonl(session_id):
     if os.path.exists(antigravity_path):
         return antigravity_path
     # For Claude Code:
-    pattern = os.path.join(home, ".claude", "projects", "*", f"{session_id}.jsonl")
+    projects = os.path.join(glob.escape(claude_directory()), "projects")
+    pattern = os.path.join(projects, "*", f"{session_id}.jsonl")
     for path in glob.glob(pattern):
         return path
     return None
@@ -291,6 +292,7 @@ def refresh_bias_factor_cache(period_seconds):
         "--win-start",
         "0",
         "--no-config",
+        *projects_root_flags(),
         # 2s cap per the render-budget invariant, enforced by
         # verify_render_budget_static.py. Only the server's worker pool ever
         # waits on this now -- the render itself never blocks on it.

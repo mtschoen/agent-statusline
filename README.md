@@ -439,6 +439,7 @@ preview the merged configuration without writing.
 
 Options:
 - `--platform claude`       (default) Installs `settings.json` in `CLAUDE_CONFIG_DIR`. An empty value selects the working directory; an unset variable selects `~/.claude`.
+  With `CLAUDE_CONFIG_DIR` set to a non-empty value the status line also keeps its state, logs and preferences in that directory and looks up transcripts there, and nothing is moved or read from `~/.claude` (the installed hooks' stderr redirects and the progress-beacon skill's recency nudge still name `~/.claude`).
 - `--platform antigravity`  Installs to `~/.gemini/antigravity-cli/settings.json`
 - `--platform qwen`         Installs to `~/.qwen/settings.json`
 - `--platform both`         Installs to both Claude and Qwen

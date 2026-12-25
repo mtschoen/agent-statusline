@@ -24,6 +24,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="walker-fallback-test-")
     old_home = os.environ.get("HOME")
     old_userprofile = os.environ.get("USERPROFILE")
+    old_config_directory = os.environ.pop("CLAUDE_CONFIG_DIR", None)
     pace_module = None
     original_now_unix = None
     try:
@@ -109,6 +110,8 @@ def main():
             f" {len(hourly)} hourly bucket(s)"
         )
     finally:
+        if old_config_directory is not None:
+            os.environ["CLAUDE_CONFIG_DIR"] = old_config_directory
         if old_home is None:
             os.environ.pop("HOME", None)
         else:

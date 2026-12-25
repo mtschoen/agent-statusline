@@ -38,11 +38,13 @@ def _isolated_state_dir():
     to be running on this machine."""
     state_directory = tempfile.mkdtemp(prefix="statusline-ctl-state-")
     saved = {
-        key: os.environ.get(key) for key in ("HOME", "USERPROFILE", "CLAUDE_STATE_DIR")
+        key: os.environ.get(key)
+        for key in ("HOME", "USERPROFILE", "CLAUDE_STATE_DIR", "CLAUDE_CONFIG_DIR")
     }
     os.environ["HOME"] = state_directory
     os.environ["USERPROFILE"] = state_directory
     os.environ["CLAUDE_STATE_DIR"] = state_directory
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)
     try:
         yield state_directory
     finally:

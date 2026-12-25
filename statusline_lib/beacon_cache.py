@@ -15,7 +15,7 @@ a hidden beacon column beats a blocked render -- and a stale/missing entry
 hands recomputation to the resident server's worker pool via request_refresh.
 
 Imports:
-  base        -- for state_dir, sanitize_state_key
+  base        -- for state_dir, sanitize_state_key, app_dir, claude_directory
   server_jobs -- for request_refresh (in-process cache recompute)
   ttlcache    -- for read_raw_cache / write_ttl_cache mechanics
   walker      -- for _walker_subcommand
@@ -26,7 +26,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from .base import sanitize_state_key
+from .base import app_dir, claude_directory, sanitize_state_key
 from .base import state_dir as _resolve_state_dir
 from .server_jobs import request_refresh
 from .ttlcache import read_raw_cache, write_ttl_cache
@@ -48,6 +48,14 @@ def _beacon_latest_cache_path(session_id, state_dir=None):
         _resolve_state_dir(state_dir),
         f"beacons-latest-{sanitize_state_key(session_id)}.json",
     )
+
+
+def projects_root_flags():
+    """agent-walker reads ~/.claude/projects and does not know
+    CLAUDE_CONFIG_DIR, so a Claude render under that variable names the root."""
+    if not os.environ.get("CLAUDE_CONFIG_DIR") or app_dir() != claude_directory():
+        return []
+    return ["--projects-root", os.path.join(claude_directory(), "projects")]
 
 
 def _beacons_latest_cached(session_id, state_dir=None):
@@ -86,7 +94,11 @@ def refresh_beacon_latest_cache(session_id):
     state_dir = _resolve_state_dir(None)
     path = _beacon_latest_cache_path(session_id, state_dir)
     data = _walker_subcommand(
-        "beacons-latest", "--session-id", session_id, "--no-config"
+        "beacons-latest",
+        "--session-id",
+        session_id,
+        "--no-config",
+        *projects_root_flags(),
     )
     if data is None:
         # Start the cooldown when the failed lookup finishes, without a disk write.

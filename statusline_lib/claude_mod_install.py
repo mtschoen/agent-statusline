@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 
+from statusline_lib.base import claude_directory
 from statusline_lib.process_safe import ProcessTimeout, run_captured
 
 MINIMUM_MOD_VERSION = (2, 1, 326)
@@ -47,8 +48,9 @@ def claude_config_directory(environment) -> str:
     Dot-dot segments collapse textually (as the CLI does); symlinks are not
     resolved and a literal tilde is not expanded.
     """
-    configured = environment.get("CLAUDE_CONFIG_DIR", os.path.expanduser("~/.claude"))
-    return os.path.normpath(os.path.abspath(configured or "."))
+    if environment.get("CLAUDE_CONFIG_DIR") == "":
+        return os.path.abspath(".")
+    return os.path.normpath(os.path.abspath(claude_directory(environment)))
 
 
 def register_agent_row_mod(

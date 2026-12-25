@@ -1,6 +1,7 @@
 """Base constants and helpers used by all other statusline_lib modules.
 
-No imports from sibling modules — keeps the dependency order clean.
+No imports from sibling modules: this keeps the dependency order clean. The one
+project import is the client's standard-library-only Claude directory resolver.
 """
 
 import importlib
@@ -9,6 +10,8 @@ import os
 import socket
 import sys
 import time
+
+from statusline_client_support import claude_directory
 
 # orjson: optional, ~3-5x faster per-line parse; stdlib json fallback.
 try:
@@ -132,16 +135,17 @@ _PLATFORM_APP_DIR_PARTS = {
     "antigravity": (".gemini", "antigravity-cli"),
     "qwen": (".qwen",),
     "kimi": (".kimi-code",),
-    "claude": (".claude",),
 }
 
 
 def app_dir():
     """Return the absolute path to the app's configuration/data directory.
-    Defaults to ~/.claude, but switches to ~/.gemini/antigravity-cli
+    Defaults to Claude's (claude_directory()), but switches to ~/.gemini/antigravity-cli
     if running under Antigravity CLI, ~/.qwen under Qwen Code, or
     ~/.kimi-code under Kimi Code CLI."""
     platform = platform_name()
+    if platform == "claude":
+        return claude_directory()
     if platform in _PLATFORM_APP_DIR_PARTS:
         return os.path.join(os.path.expanduser("~"), *_PLATFORM_APP_DIR_PARTS[platform])
 
@@ -156,7 +160,7 @@ def app_dir():
         ) and os.path.exists(os.path.join(home, ".claude")):
             return os.path.join(home, ".claude")
         return os.path.join(home, ".gemini", "antigravity-cli")
-    return os.path.join(os.path.expanduser("~"), ".claude")
+    return claude_directory()
 
 
 def state_dir(state_dir=None):

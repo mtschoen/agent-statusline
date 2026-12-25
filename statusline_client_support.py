@@ -38,6 +38,19 @@ KINDS_WITHOUT_A_FALLBACK_LINE = ("subagent",)
 _ENCODING = "utf-8"
 
 
+def claude_directory(environment=None):
+    """Claude Code's configuration directory: a non-empty CLAUDE_CONFIG_DIR,
+    made absolute with a literal tilde as Claude Code reads it, else
+    ~/.claude. The one resolver for the client and the package, which imports
+    it from here because the client cannot import the package."""
+    configured = (os.environ if environment is None else environment).get(
+        "CLAUDE_CONFIG_DIR"
+    )
+    if configured:
+        return os.path.normpath(os.path.abspath(configured))
+    return os.path.join(os.path.expanduser("~"), ".claude")
+
+
 def sanitize_state_key(key):
     """This client's copy of base.sanitize_state_key(). A path component is
     never built from unsanitized input, and both ends have to sanitize

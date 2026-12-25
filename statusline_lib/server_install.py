@@ -9,9 +9,9 @@ one running before the session's first render arrives.
 
 Mirrors statusline_lib/nudge_install.py name for name: same sentinel-based
 identity, same basename migration for pre-sentinel entries, same
-never-exit-non-zero wrapping. The only real differences are the sentinel
-text, the target script, and the hook event (SessionStart here,
-UserPromptSubmit there).
+never-block wrapping. The differences are the sentinel text, the target
+script, the hook event (SessionStart here, UserPromptSubmit there), and that
+the POSIX command here reports a failed run instead of forcing exit 0.
 
 Pure dict-in/dict-out helpers -- no file I/O -- so the verify suite can
 exercise the merge against in-memory settings.
@@ -34,10 +34,12 @@ def _server_hook_command(repo, platform="claude"):
     nothing is printed, so the hook costs one interpreter start and either
     finds a live server or spawns one in the background.
 
-    POSIX uses a bare `python3`; the client prints a one-line diagnosis if it
-    is below python_floor.MIN_PYTHON. Entries an earlier install pinned to an
-    absolute interpreter are converted back in place by the sentinel merge.
-    Windows keeps the `py -3` launcher.
+    POSIX uses a bare `python3`; the client reports a one-line diagnosis if it
+    is below python_floor.MIN_PYTHON. A run that fails (no python3, a missing
+    checkout, a crash) prints one line on stderr and exits 1, which Claude Code
+    shows as a non-blocking hook failure. It must never be 2. Entries an earlier
+    install pinned to an absolute interpreter are converted back in place by the
+    sentinel merge. Windows keeps the `py -3` launcher.
     """
     target = f"{repo}/statusline_client.py"
     app_subdirectory = (
@@ -50,9 +52,17 @@ def _server_hook_command(repo, platform="claude"):
             f" exit 0 {_SERVER_SENTINEL}"
         )
     else:
+        if platform == "antigravity":
+            log = f"$HOME/{app_subdirectory}/server_hook.log"
+        else:
+            # An alternate config directory may be the only one that exists,
+            # and a redirect into a missing directory stops python3 running.
+            log = "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/server_hook.log"
         command = (
-            f'python3 "{target}" --ensure-server'
-            f' 2>>"$HOME/{app_subdirectory}/server_hook.log" || true {_SERVER_SENTINEL}'
+            f'python3 "{target}" --ensure-server 2>>"{log}" || '
+            '{ echo "agent-statusline: the ensure-server hook failed (it needs '
+            f'python3 3.9 or newer on PATH). Details: {log}" >&2; exit 1; }} '
+            f"{_SERVER_SENTINEL}"
         )
     return target, command
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared interpreter probe, sourced (not executed) by the statusline wrapper
-# scripts that live alongside it. Sets $PY as a side effect; callers do
-# `exec $PY "$DIR/some_script.py" "$@"`.
+# scripts that live alongside it. Sets $PY to a Python 3.9+ command and callers
+# do `exec $PY "$DIR/some_script.py" "$@"`. When no candidate qualifies, $PY is
+# empty and $PY_MISSING holds the one line the caller shows instead.
 #
 # Interpreter choice matters a LOT here: on Windows, bare `python`/`python3`
 # resolve to the Microsoft Store app-execution-alias shim, whose ~750ms
@@ -11,14 +12,16 @@
 # On Linux `py` doesn't exist, so we fall back to python3/python (already fast).
 #
 # To avoid paying the execution probe startup cost (~15-50ms) on every render,
-# the resolved interpreter is cached under the app directory with a 1-hour TTL,
-# keyed on candidate paths from `command -v`.
+# a verified interpreter is cached under the app directory with a 1-hour TTL,
+# keyed on candidate paths from `command -v`. A failed probe is never cached, so
+# installing Python takes effect on the next render.
 # shellcheck disable=SC2034  # PY is consumed by the script that sources this file
 
 _PY_PATH="$(command -v py 2>/dev/null || true)"
 _PY3_PATH="$(command -v python3 2>/dev/null || true)"
 _PYTHON_PATH="$(command -v python 2>/dev/null || true)"
-_FP="${_PY_PATH}|${_PY3_PATH}|${_PYTHON_PATH}"
+# "verified" retires cache entries written before the probe checked versions.
+_FP="verified|${_PY_PATH}|${_PY3_PATH}|${_PYTHON_PATH}"
 
 _PLATFORM="${STATUSLINE_PLATFORM:-}"
 if [ -z "$_PLATFORM" ]; then
@@ -94,26 +97,28 @@ if [ -f "$_CACHE_FILE" ]; then
 fi
 
 if [ -z "$PY" ]; then
-  if [ -n "$_PY_PATH" ] && py -3 -c "" >/dev/null 2>&1; then
+  # Mirrors python_floor.MIN_PYTHON.
+  _FLOOR_CHECK='import sys; sys.exit(0 if sys.version_info[:2] >= (3, 9) else 1)'
+  if [ -n "$_PY_PATH" ] && py -3 -c "$_FLOOR_CHECK" >/dev/null 2>&1; then
     PY="py -3"
-  elif [ -n "$_PY3_PATH" ] && python3 -c "" >/dev/null 2>&1; then
+  elif [ -n "$_PY3_PATH" ] && python3 -c "$_FLOOR_CHECK" >/dev/null 2>&1; then
     PY=python3
-  elif [ -n "$_PYTHON_PATH" ] && python -c "" >/dev/null 2>&1; then
+  elif [ -n "$_PYTHON_PATH" ] && python -c "$_FLOOR_CHECK" >/dev/null 2>&1; then
     PY=python
-  elif [ -n "$_PYTHON_PATH" ]; then
-    PY=python
-  else
-    PY=python3
   fi
 
-  mkdir -p "$_CACHE_DIR" 2>/dev/null || true
-  _TMP_CACHE="$_CACHE_FILE.$$.tmp"
-  if printf "%s\n%s\n%s\n" "$_NOW" "$_FP" "$PY" > "$_TMP_CACHE" 2>/dev/null; then
-    mv -f "$_TMP_CACHE" "$_CACHE_FILE" 2>/dev/null || rm -f "$_TMP_CACHE" 2>/dev/null
+  if [ -n "$PY" ]; then
+    mkdir -p "$_CACHE_DIR" 2>/dev/null || true
+    _TMP_CACHE="$_CACHE_FILE.$$.tmp"
+    if printf "%s\n%s\n%s\n" "$_NOW" "$_FP" "$PY" > "$_TMP_CACHE" 2>/dev/null; then
+      mv -f "$_TMP_CACHE" "$_CACHE_FILE" 2>/dev/null || rm -f "$_TMP_CACHE" 2>/dev/null
+    fi
+  else
+    PY_MISSING="agent-statusline: no Python 3.9 or newer found (tried py -3, python3, python). Install Python 3.9+ and put it on PATH."
   fi
 fi
 
 unset _PY_PATH _PY3_PATH _PYTHON_PATH _FP _PLATFORM _NEXT_IS_PLATFORM _arg
-unset _HOME _APP_DIR _CACHE_DIR _CACHE_FILE _NOW _CACHED_TIME _CACHED_FP _CACHED_PY _TMP_CACHE
+unset _HOME _APP_DIR _CACHE_DIR _CACHE_FILE _NOW _CACHED_TIME _CACHED_FP _CACHED_PY _TMP_CACHE _FLOOR_CHECK
 
 

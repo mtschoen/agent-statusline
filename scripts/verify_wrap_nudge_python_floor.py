@@ -12,11 +12,14 @@ Run from anywhere.
 
 import ast
 import io
+import json
 import os
 import runpy
+import shutil
 import sys
+import tempfile
 import tokenize
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +33,7 @@ from statusline_lib.nudge_install import (
     _nudge_hook_current,
     _nudge_markers,
 )
+from statusline_lib.process_safe import run_captured
 from statusline_lib.server_install import (
     _SERVER_SENTINEL,
     _merge_server_hook,
@@ -112,9 +116,74 @@ def check_absolute_path_entries_convert_back(failures):
             failures.append("absolute-path server entry should convert to bare python3")
 
 
+def _system_message(failures, label, output):
+    try:
+        message = json.loads(output)["systemMessage"]
+    except (ValueError, KeyError, TypeError):
+        failures.append(f"{label}: stdout should carry a systemMessage, got {output!r}")
+        return
+    if "3.9+" not in message:
+        failures.append(f"{label}: systemMessage should name the floor: {message!r}")
+
+
+def check_old_python_is_visible(failures):
+    """The installed commands send stderr to a log, so stdout must say it."""
+    cases = (
+        ("statusline_client.py", ["--ensure-server"], "json"),
+        ("statusline_client.py", [], "text"),
+        ("statusline_client.py", ["--ensure-server", "antigravity"], "empty"),
+        ("wrap_nudge.py", [], "json"),
+    )
+    for script, arguments, shape in cases:
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(sys, "version_info", OLD),
+            mock.patch.object(sys, "argv", [script, *arguments]),
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+            suppress(SystemExit),
+        ):
+            runpy.run_path(os.path.join(REPO, script), run_name="guard")
+        label = f"{script} {arguments}"
+        if shape == "json":
+            _system_message(failures, label, stdout.getvalue())
+        elif shape == "empty" and stdout.getvalue() != "{}\n":
+            failures.append(f"{label}: expected {{}}, got {stdout.getvalue()!r}")
+        elif shape == "text" and "needs 3.9+" not in stdout.getvalue():
+            failures.append(
+                f"{label}: status line should say why: {stdout.getvalue()!r}"
+            )
+
+
+def check_failed_hook_run_is_visible(failures):
+    """Runs the installed POSIX command for real, since the shell line is the
+    subject: with no python3 it must exit 1 (never 2) with one stderr line."""
+    shell = shutil.which("sh")
+    if os.name == "nt" or shell is None:
+        return
+    _, command = _server_hook_command("/repo")
+    with tempfile.TemporaryDirectory() as home:
+        environment = {"HOME": home, "PATH": home, "CLAUDE_CONFIG_DIR": home}
+        result = run_captured(
+            [shell, "-c", command],
+            timeout=10,
+            env=environment,
+            check=False,
+        )
+    if result.returncode != 1:
+        failures.append(f"failed hook run should exit 1, got {result.returncode}")
+    lines = result.stderr.strip().splitlines()
+    if len(lines) != 1 or "3.9 or newer" not in lines[0]:
+        failures.append(f"failed hook run should say why, got {result.stderr!r}")
+
+
 def check_hook_guard(failures):
     stderr = io.StringIO()
-    with mock.patch.object(sys, "version_info", OLD), redirect_stderr(stderr):
+    with (
+        mock.patch.object(sys, "version_info", OLD),
+        redirect_stderr(stderr),
+        redirect_stdout(io.StringIO()),
+    ):
         try:
             runpy.run_path(os.path.join(REPO, "wrap_nudge.py"), run_name="guard")
         except SystemExit as exc:
@@ -127,7 +196,11 @@ def check_hook_guard(failures):
 
 def check_client_guard(failures):
     stderr = io.StringIO()
-    with mock.patch.object(sys, "version_info", OLD), redirect_stderr(stderr):
+    with (
+        mock.patch.object(sys, "version_info", OLD),
+        redirect_stderr(stderr),
+        redirect_stdout(io.StringIO()),
+    ):
         code = statusline_client.main("claude", ["--ensure-server"])
     if code != 0:
         failures.append(f"client guard must return 0, got {code!r}")
@@ -143,7 +216,11 @@ def check_client_guard(failures):
     # The module-level guard: importing the client on an old interpreter exits 0
     # with the message before it touches sys.stdout.reconfigure (3.7+).
     stderr = io.StringIO()
-    with mock.patch.object(sys, "version_info", OLD), redirect_stderr(stderr):
+    with (
+        mock.patch.object(sys, "version_info", OLD),
+        redirect_stderr(stderr),
+        redirect_stdout(io.StringIO()),
+    ):
         try:
             runpy.run_path(os.path.join(REPO, "statusline_client.py"), run_name="guard")
         except SystemExit as exc:
@@ -213,6 +290,8 @@ def main():
         check_floor_helpers,
         check_bare_python3_commands,
         check_absolute_path_entries_convert_back,
+        check_old_python_is_visible,
+        check_failed_hook_run_is_visible,
         check_hook_guard,
         check_client_guard,
         check_installer_guard,

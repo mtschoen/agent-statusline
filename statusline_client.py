@@ -29,19 +29,21 @@ _MINIMUM_PYTHON = (3, 9)
 
 
 def _python_too_old(hook_name="ensure-server"):
-    """True (after one stderr line, which the hook redirects to its log) when
-    this interpreter is below the floor statusline_lib needs. Runs before
-    anything newer than Python 3.4 syntax or stdlib is touched, so this whole
-    file avoids f-strings and annotations: an old interpreter must reach this
-    message instead of a SyntaxError. The floor and message duplicate
-    python_floor.py because this file may import nothing outside the standard
-    library (verify_render_budget_static.py); verify_wrap_nudge_python_floor.py
-    checks the copy against python_floor."""
+    """True when this interpreter is below the floor statusline_lib needs,
+    after saying so on stderr and on stdout. Stdout is what the user sees: the
+    installed hook commands send stderr to a log, a hook shows a systemMessage
+    and a status line shows its text. Runs before anything newer than Python
+    3.4 syntax or stdlib is touched, so this whole file avoids f-strings and
+    annotations: an old interpreter must reach this message instead of a
+    SyntaxError. The floor and message duplicate python_floor.py because this
+    file may import nothing outside the standard library
+    (verify_render_budget_static.py); verify_wrap_nudge_python_floor.py checks
+    the copy against python_floor."""
     if tuple(sys.version_info[:2]) >= _MINIMUM_PYTHON:
         return False
     have = ".".join(str(part) for part in sys.version_info[:3])
     want = ".".join(str(part) for part in _MINIMUM_PYTHON)
-    print(
+    message = (
         hook_name
         + ": "
         + sys.executable
@@ -51,14 +53,21 @@ def _python_too_old(hook_name="ensure-server"):
         + want
         + "+. Install Python "
         + want
-        + "+ and make python3 resolve to it.",
-        file=sys.stderr,
+        + "+ and make python3 resolve to it."
     )
+    print(message, file=sys.stderr)
+    if "--ensure-server" in sys.argv:
+        # Antigravity CLI parses hook stdout against its own schema.
+        if "antigravity" in " ".join(sys.argv[1:]):
+            message = "{}"
+        else:
+            message = json.dumps({"systemMessage": message})
+    sys.stdout.write(message + "\n")
     return True
 
 
-# Fail loudly, with exit 0 so a hook never blocks, before anything below (the
-# stdout reconfigure needs 3.7) can raise a bare traceback.
+# Exit 0 so a hook never blocks and a status line is not blanked, before
+# anything below (the stdout reconfigure needs 3.7) can raise a bare traceback.
 if _python_too_old("statusline_client"):
     sys.exit(0)
 
@@ -427,8 +436,6 @@ def main(kind, argv=None):
         return 0
 
     if "--ensure-server" in arguments and _python_too_old():
-        if platform_name() == "antigravity":
-            sys.stdout.write("{}\n")
         return 0
 
     info = read_server_info(server_info_path())

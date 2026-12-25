@@ -29,6 +29,7 @@ import json
 import os
 import sys
 
+from statusline_lib import codex_install
 from statusline_lib.agy_install import plan_agy_install
 from statusline_lib.claude_family_install import (
     build_server_hook,
@@ -164,6 +165,15 @@ def _install_toml_platform(repo, dry_run, platform):
         merge = merge_codex_config
         detail = "  tui.status_line:    native Codex preset"
         session_label = "Codex CLI"
+    if codex_install.tomllib is None:
+        have = ".".join(str(part) for part in sys.version_info[:3])
+        print(
+            f"error: --platform {platform} needs Python 3.11+ (this is {have}); "
+            "nothing was changed. Install it and run: "
+            f'python3.11 "{repo}/install.py" --repo "{repo}" --platform {platform}',
+            file=sys.stderr,
+        )
+        return 1
     if platform == "kimi" and (warning := _kimi_space_path_warning(target)):
         print(warning, file=sys.stderr)
     if target is not None and not os.path.exists(target):

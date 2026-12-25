@@ -811,9 +811,15 @@ figure.
 
 - `bash`, `python3` 3.9 or newer (stock macOS `/usr/bin/python3` is 3.9.6 and
   works; `orjson` and `psutil` stay optional), `git` - present on most machines
-  that already run Claude Code. Below 3.9 the hooks and `install.py` print one
-  stderr line naming the requirement and exit instead of a traceback. The
-  Codex and Kimi installers additionally need 3.11+ (`tomllib`) and say so.
+  that already run Claude Code. Below 3.9 `install.py` refuses, the hooks
+  report the requirement as a `systemMessage` (Antigravity CLI hooks only print
+  `{}`), and the status line shows it.
+  The status-line wrappers check the version of `py -3`, `python3` and `python`
+  and show one line when none is 3.9 or newer. A SessionStart hook that cannot
+  run is reported as a hook failure on macOS and Linux (re-run `install.sh` to
+  update a hook installed by an earlier version); on Windows it still only
+  logs. The Codex and Kimi installers additionally need 3.11+ (`tomllib`) and
+  say so.
 - Claude Code v2.1+ (for the rich JSON payload - earlier versions only sent
   `model` / `session_id` / `cwd`).
 - Per-agent rows need Claude Code 2.1.326 or later (the mod) or a build that

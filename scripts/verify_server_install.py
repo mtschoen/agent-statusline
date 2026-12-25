@@ -175,6 +175,7 @@ def _check_command_both_platform_branches(failures):
         _target, nt_command = _server_hook_command("/repo")
         os.name = "posix"
         _target, posix_command = _server_hook_command("/repo")
+        _target, agy_command = _server_hook_command("/repo", platform="antigravity")
     finally:
         os.name = real_name
 
@@ -182,10 +183,12 @@ def _check_command_both_platform_branches(failures):
         failures.append(
             f"nt server command should use 'py -3' and force exit 0; got {nt_command!r}"
         )
-    if "|| true" not in posix_command:
+    if "|| true" in posix_command or "exit 1;" not in posix_command:
         failures.append(
-            f"POSIX server command should force success with '|| true'; got {posix_command!r}"
+            f"POSIX server command should report a failed run; got {posix_command!r}"
         )
+    if "$HOME/.gemini/antigravity-cli/server_hook.log" not in agy_command:
+        failures.append(f"antigravity log path is wrong; got {agy_command!r}")
     for command in (nt_command, posix_command):
         if _SERVER_SENTINEL not in command:
             failures.append(

@@ -41,7 +41,9 @@ jobs and Windows unless `WINDOWS_CI` is `off`. Tests: `scripts/verify_ci_classif
 
 The supported floor is `python_floor.MIN_PYTHON` (3.9, stock macOS
 `/usr/bin/python3`). Below it, `wrap_nudge.py`, `statusline_client.py` and
-`install.py` print one stderr line and exit (0 for hooks, 1 for the installer).
+`install.py` print one stderr line and exit (0 for hooks, 1 for the installer);
+the hooks and the client also say it on stdout, because the installed hook
+commands send stderr to a log.
 Those entry files and `python_floor.py` must therefore stay parseable by very
 old Python 3: no f-strings, annotations or walrus (`verify_wrap_nudge_python_floor.py`
 enforces it). The real installer lives in `installer.py`; `install.py` is the

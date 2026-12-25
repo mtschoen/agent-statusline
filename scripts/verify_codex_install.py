@@ -1,10 +1,14 @@
 """Verify the Codex config.toml status-line preset merge."""
 
+import io
 import os
 import sys
+import tempfile
+from contextlib import redirect_stderr
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import installer
 import statusline_lib.codex_install as codex_install
 from statusline_lib.codex_install import (
     CODEX_STATUS_LINE_ITEMS,
@@ -21,6 +25,26 @@ def _check_no_toml_parser(failures):
     a config it cannot verify."""
     with mock.patch.object(codex_install, "tomllib", None):
         _expect_value_error(failures, "no tomllib", "", "needs Python 3.11+")
+
+
+def _check_installer_refusal(failures):
+    """Without tomllib the installer says what to run, in one line, and writes
+    nothing."""
+    for platform in ("codex", "kimi"):
+        stderr = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as home,
+            mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}),
+            mock.patch.object(codex_install, "tomllib", None),
+            redirect_stderr(stderr),
+        ):
+            code = installer._install_toml_platform("/repo", False, platform)
+            written = os.listdir(home)
+        lines = stderr.getvalue().strip().splitlines()
+        if code != 1 or written:
+            failures.append(f"{platform} refusal: exit {code}, wrote {written}")
+        if len(lines) != 1 or "python3.11" not in lines[0]:
+            failures.append(f"{platform} refusal should be one line: {lines!r}")
 
 
 def _expect_value_error(failures, label, text, message):
@@ -489,6 +513,7 @@ def check(failures):
 def main():
     failures = []
     _check_no_toml_parser(failures)
+    _check_installer_refusal(failures)
     if tomllib is not None:
         check(failures)
     if failures:

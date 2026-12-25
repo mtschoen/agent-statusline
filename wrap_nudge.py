@@ -31,16 +31,18 @@ def _is_antigravity_argv():
     return os.environ.get("STATUSLINE_PLATFORM") == "antigravity"
 
 
-# Fail loudly on stderr, with exit 0 (and `{}` on stdout for Antigravity, which
-# parses every hook's stdout as JSON) on an interpreter below 3.9. Avoids
-# f-strings and annotations so old Python interpreters reach this guard.
+# Fail loudly on an interpreter below 3.9, with exit 0 so the prompt is never
+# blocked. Stderr may be redirected to a log by the installed command, so the
+# user-visible copy goes to stdout as a systemMessage (`{}` for Antigravity,
+# which parses hook stdout against its own schema). Avoids f-strings and
+# annotations so old Python interpreters reach this guard.
 if is_too_old(sys.version_info):
-    print(
-        too_old_message(sys.version_info, sys.executable, "wrap_nudge"),
-        file=sys.stderr,
-    )
+    _MESSAGE = too_old_message(sys.version_info, sys.executable, "wrap_nudge")
+    print(_MESSAGE, file=sys.stderr)
     if _is_antigravity_argv():
         sys.stdout.write("{}\n")
+    else:
+        sys.stdout.write(json.dumps({"systemMessage": _MESSAGE}) + "\n")
     sys.exit(0)
 
 from statusline_lib.agy_transcript import read_tail_ctx_sample

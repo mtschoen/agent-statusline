@@ -7,11 +7,18 @@ helper modules, so the verify suite can exercise them directly.
 Run from anywhere.
 """
 
+import contextlib
+import io
 import os
+import pathlib
 import sys
+from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
 
+import installer
+from scripts._install_stubs import fake_home
 from statusline_lib.platform_commands import (
     _pi_loader_contents,
     _pi_loader_path,
@@ -104,6 +111,88 @@ def _check_pi_loader_contents(failures):
         failures.append(f"pi loader contents unexpected: {contents!r}")
 
 
+def _run_installer_argv(argv):
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(sys, "argv", argv))
+        stack.enter_context(contextlib.redirect_stdout(stdout))
+        stack.enter_context(contextlib.redirect_stderr(stderr))
+        rc = installer.main()
+    return rc, stdout.getvalue(), stderr.getvalue()
+
+
+def _check_help_marks_pi_retired(failures):
+    stdout = io.StringIO()
+    code = None
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(sys, "argv", ["install.py", "--help"]))
+        stack.enter_context(contextlib.redirect_stdout(stdout))
+        try:
+            installer.main()
+        except SystemExit as exc:
+            code = exc.code
+    out = " ".join(stdout.getvalue().split())
+    if code != 0:
+        failures.append(f"--help exited with {code!r}, expected 0")
+    if "Pi (retired)" not in out or "pi is retired" not in out:
+        failures.append(f"--help should mark pi retired in desc and option:\n{out}")
+
+
+def _check_pi_dry_run_warns_retired(failures):
+    with fake_home() as home:
+        rc, out, err = _run_installer_argv(
+            ["install.py", "--repo", REPO, "--platform", "pi", "--dry-run"]
+        )
+        loader = (
+            pathlib.Path(home)
+            / ".pi"
+            / "agent"
+            / "extensions"
+            / "agent-statusline"
+            / "index.ts"
+        )
+        if rc != 0:
+            failures.append(f"--platform pi --dry-run exited {rc}, expected 0")
+        if "warning:" not in err.lower() or "retired" not in err.lower():
+            failures.append(f"dry-run missing retired warning on stderr: {err!r}")
+        if "# would write" not in out:
+            failures.append(f"dry-run missing '# would write' on stdout: {out!r}")
+        if loader.exists():
+            failures.append(f"dry-run should not write loader at {loader}")
+
+
+def _check_pi_install_and_idempotent_rerun(failures):
+    expected = _pi_loader_contents(REPO.replace("\\", "/"))
+    with fake_home() as home:
+        loader = (
+            pathlib.Path(home)
+            / ".pi"
+            / "agent"
+            / "extensions"
+            / "agent-statusline"
+            / "index.ts"
+        )
+        rc1, out1, err1 = _run_installer_argv(
+            ["install.py", "--repo", REPO, "--platform", "pi"]
+        )
+        if rc1 != 0 or "updated" not in out1:
+            failures.append(f"first install failed: rc={rc1} out={out1!r}")
+        if "warning:" not in err1.lower() or "retired" not in err1.lower():
+            failures.append(f"first install missing retired warning: {err1!r}")
+        if not loader.exists() or loader.read_text(encoding="utf-8") != expected:
+            failures.append(f"first install did not write expected loader at {loader}")
+        rc2, out2, err2 = _run_installer_argv(
+            ["install.py", "--repo", REPO, "--platform", "pi"]
+        )
+        if rc2 != 0 or "already current" not in out2:
+            failures.append(f"re-run should be already current: rc={rc2} out={out2!r}")
+        if "warning:" not in err2.lower() or "retired" not in err2.lower():
+            failures.append(f"re-run missing retired warning: {err2!r}")
+        if loader.exists() and loader.read_text(encoding="utf-8") != expected:
+            failures.append(f"re-run unexpectedly modified {loader}")
+
+
 def check(failures):
     _check_qwen_command_windows(failures)
     _check_qwen_command_posix(failures)
@@ -113,6 +202,9 @@ def check(failures):
     _check_merge_qwen_statusline_updates_existing(failures)
     _check_pi_loader_path(failures)
     _check_pi_loader_contents(failures)
+    _check_help_marks_pi_retired(failures)
+    _check_pi_dry_run_warns_retired(failures)
+    _check_pi_install_and_idempotent_rerun(failures)
 
 
 def main():

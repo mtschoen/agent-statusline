@@ -7,8 +7,8 @@ context, session-wide cache hit %, 5-hour and weekly rate-limit usage with
 pace projection, total session cost, a live `$/min` burn rate, and (when a
 [progress-beacon](skills/progress-beacon/SKILL.md)
 is active) a live ETA for the current turn - all colored by configurable
-thresholds. A Pi extension port lives under `pi-extension/` and reuses the
-same visual language against Pi's native session usage data.
+thresholds. A retired, unmaintained Pi extension port lives under
+`pi-extension/` (kept in tree for reference).
 
 What it looks like at a typical terminal width (compact auto-shedding has
 dropped the widest embellishments so the line fits):
@@ -438,7 +438,7 @@ platform's JSON or TOML configuration while preserving unrelated settings:
 # For Antigravity CLI:
 ~/agent-statusline/install.sh --platform antigravity
 
-# For Pi:
+# For Pi (retired, unmaintained):
 ~/agent-statusline/install.sh --platform pi
 
 # For Codex CLI (native footer preset):
@@ -458,7 +458,7 @@ Options:
 - `--platform antigravity`  Installs to `~/.gemini/antigravity-cli/settings.json`
 - `--platform qwen`         Installs to `~/.qwen/settings.json`
 - `--platform both`         Installs to both Claude and Qwen
-- `--platform pi`           Installs Pi extension loader to `~/.pi/agent/extensions/agent-statusline/index.ts`
+- `--platform pi`           (retired, unmaintained) Installs Pi extension loader to `~/.pi/agent/extensions/agent-statusline/index.ts`
 - `--platform codex`        Installs a native footer preset to `~/.codex/config.toml`
 - `--platform kimi`         Installs `[status_line] command` to `~/.kimi-code/tui.toml`
 
@@ -726,7 +726,11 @@ Limits:
 - The calibrated-ETA multiplier comes from `agent-walker beacons-history`,
   which the statusline does not point at the brain directory.
 
-### Pi extension
+### Pi extension (retired)
+
+> **Retired / inactive:** The Pi harness is retired. `pi-extension/` is kept in
+> tree for reference and is no longer maintained; its price table in
+> `pi-extension/renderer.ts` does not track `statusline_lib/cost.py`.
 
 Pi does not run command-style `statusLine` scripts. Instead, it loads a
 TypeScript extension that replaces the footer with a multi-line render. The

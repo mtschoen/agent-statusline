@@ -1,4 +1,4 @@
-"""Wire status-line settings for Claude, Codex, Qwen, Kimi, Antigravity, and Pi.
+"""Wire status-line settings for Claude, Codex, Qwen, Kimi, Antigravity, and Pi (retired).
 
 Idempotent: re-running just refreshes each target's install strings; every
 other key in settings files is preserved verbatim, and pre-existing extension
@@ -15,7 +15,7 @@ Platform support:
   --platform qwen         Installs to ~/.qwen/settings.json (ui.statusLine only)
   --platform both         Installs to both Claude and Qwen platforms
   --platform antigravity  Installs to ~/.gemini/antigravity-cli/settings.json
-  --platform pi           Installs Pi extension loader at ~/.pi/agent/extensions/agent-statusline/index.ts
+  --platform pi           (retired) Installs Pi extension loader at ~/.pi/agent/extensions/agent-statusline/index.ts
   --platform codex        Installs a native preset to ~/.codex/config.toml
   --platform kimi         Installs [status_line] command to ~/.kimi-code/tui.toml
 
@@ -82,7 +82,7 @@ def _parse_args():
         "--platform",
         choices=["claude", "codex", "qwen", "both", "antigravity", "pi", "kimi"],
         default="claude",
-        help="Which CLI to install for (default: claude)",
+        help="Which CLI to install for (default: claude; pi is retired)",
     )
     parser.add_argument(
         "--dry-run",
@@ -213,15 +213,18 @@ def _install_toml_platform(repo, dry_run, platform):
 
 
 def _install_pi(repo, dry_run):
-    """Install Pi extension loader that mounts the statusline footer."""
+    """Install Pi extension loader (retired) that mounts the statusline footer."""
+    print(
+        "warning: --platform pi (pi-extension/) is retired/inactive and no longer "
+        "maintained",
+        file=sys.stderr,
+    )
     extension_path = _pi_loader_path()
     source = f"{repo}/pi-extension/index.ts"
-
     if not os.path.exists(source):
         print(f"error: expected file not found: {source}", file=sys.stderr)
         print("  (is --repo pointing at a complete checkout?)", file=sys.stderr)
         return 1
-
     desired = _pi_loader_contents(repo)
     if os.path.exists(extension_path) and not os.access(extension_path, os.R_OK):
         print(
@@ -229,10 +232,8 @@ def _install_pi(repo, dry_run):
             file=sys.stderr,
         )
         return 1
-
     current = _load_text(extension_path)
     already_current = current is not None and current.strip() == desired.strip()
-
     if already_current:
         if dry_run:
             print(f"# {extension_path} already current -- nothing to write")
@@ -241,12 +242,10 @@ def _install_pi(repo, dry_run):
             print(f"  loader:             {desired.strip()}")
             print("Nothing to do.")
         return 0
-
     if dry_run:
         print(f"# would write to {extension_path}")
         print(desired)
         return 0
-
     atomic_write_text(extension_path, desired)
     print(f"updated {extension_path}")
     print(f"  loader:             {desired.strip()}")

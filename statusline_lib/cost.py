@@ -57,7 +57,11 @@ _VERSION_PRICES = (
     (re.compile(r"(fable|mythos)-5[-.]1"), 10.0, 50.0, 0.025),
     (re.compile(r"opus-5[-.][56]"), 4.0, 20.0, 0.05),
     (
-        re.compile(r"opus-4(?:-1)?(?:[-@]\d{8})?(?:-v\d+(?::\d+)?)?(?:\[|$)"),
+        re.compile(
+            r"opus-4(?:[-.]1)?(?:[-@]\d{8})?(?:-v\d+(?::\d+)?)?"
+            r"(?:-(?:thinking|low|medium|high))?(?:\[|$)",
+            re.ASCII,
+        ),
         15.0,
         75.0,
         CACHE_READ_MULT,

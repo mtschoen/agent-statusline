@@ -337,7 +337,7 @@ export function inputRatePerMillion(modelId: string | undefined): number {
 	const lowered = (modelId ?? "").toLowerCase();
 	if (lowered.includes("fable") || lowered.includes("mythos")) return 10;
 	if (lowered.includes("opus-5-5") || lowered.includes("opus-5.5")) return 4;
-	if (/opus-4(?:-1)?(?:[-@]\d{8})?(?:-v\d+(?::\d+)?)?(?:\[|$)/.test(lowered)) return 15;
+	if (/opus-4(?:[-.]1)?(?:[-@]\d{8})?(?:-v\d+(?::\d+)?)?(?:-(?:thinking|low|medium|high))?(?:\[|$)/.test(lowered)) return 15;
 	if (lowered.includes("opus")) return 5;
 	if (/sonnet-5(-|\[|$)/.test(lowered)) return 2;
 	if (lowered.includes("sonnet")) return 3;

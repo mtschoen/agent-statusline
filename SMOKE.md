@@ -46,12 +46,12 @@ needed to verify installer preservation.
 The mod in `claude-mod/` draws Claude Code's agent rows. Validation is local
 and touches no Claude Code configuration. The test uses a temporary copy so
 its generated Python/TypeScript parity input never enters the checkout; run
-both from the repository root.
+both from the repository root (on Windows, use `python` in place of `python3`):
 
 ```sh
 scratch=$(mktemp -d)
 cp -R claude-mod "$scratch/claude-mod"
-python scripts/verify_claude_mod_parity.py --write "$scratch/claude-mod/hooks/parity-cases.ts"
+python3 scripts/verify_claude_mod_parity.py --write "$scratch/claude-mod/hooks/parity-cases.ts"
 claude plugin validate "$scratch/claude-mod"
 claude plugin test "$scratch/claude-mod"
 ```
@@ -68,10 +68,11 @@ The live wall-clock render-budget benchmark is intentionally outside PR and
 push CI (`scripts/verify_*.py`) so loaded shared runners do not fail correct
 code; CI runs `scripts/verify_render_budget_static.py` and
 `scripts/verify_render_budget_static_regressions.py` on every run. Run the
-live benchmark by hand on a quiet box from the repository root:
+live benchmark by hand on a quiet box from the repository root (on Windows, use
+`python` in place of `python3`):
 
 ```sh
-python scripts/benchmark_render_budget.py
+python3 scripts/benchmark_render_budget.py
 ```
 
 It runs the static render-budget guards, then measures a live client round trip

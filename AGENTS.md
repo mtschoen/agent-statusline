@@ -136,11 +136,11 @@ wrap_nudge.py, statusline_client.py, statusline_client_support.py,
 statusline_server.py) is outside the measured scope - keep logic in
 `statusline_lib`, glue thin.
 
-Measure locally (bash):
+Measure locally (bash; on Windows, use `python` in place of `python3`):
 
-    python -m coverage erase
-    for t in scripts/verify_*.py; do python -m coverage run -a "$t"; done
-    python -m coverage report -m --include="statusline_lib/*" --fail-under=100
+    python3 -m coverage erase
+    for t in scripts/verify_*.py; do python3 -m coverage run -a "$t"; done
+    python3 -m coverage report -m --include="statusline_lib/*" --fail-under=100
 
 Current numbers: `TEST-REPORT.md`. No pragmas or exclusions: dead code gets
 deleted, "unreachable" lines get restructured until the guard is live - the
@@ -206,9 +206,9 @@ may take up to 30s, a fixed-spelling exemption in
 `scripts/verify_render_budget_static.py` and
 `scripts/verify_render_budget_static_regressions.py` on every run; the live
 end-to-end wall-clock benchmark lives in `scripts/benchmark_render_budget.py`
-and is run manually on a quiet box (`python scripts/benchmark_render_budget.py`).
-It imports and runs those static checks as well as measuring a live server
-round trip (a real server on a random port, a real client subprocess, the
+and is run manually on a quiet box (`python3 scripts/benchmark_render_budget.py`;
+Windows: `python`). It imports and runs those static checks as well as
+measuring a live server round trip (a real server on a random port, a real client subprocess, the
 median of nine runs, the better of three attempts), which must beat a 200ms
 budget, overridable via `STATUSLINE_TEST_CLIENT_BUDGET_MS` and measured at
 roughly 40ms on the development machine. `scripts/verify_server_concurrency.py`
@@ -293,8 +293,8 @@ inherited at Claude Code launch. Two consequences when debugging:
 
 - An env edit in `settings.json` does nothing until restart AND can still be
   silently shadowed by a forgotten prefs override. Check
-  `python statusline_ctl.py list` first - it shows every key's effective
-  source.
+  `python3 statusline_ctl.py list` (Windows: `python`) first - it shows every
+  key's effective source.
 - To change behavior live (no restart), go through `statusline_ctl.py set` /
   `reset`, not the env block.
 
@@ -313,9 +313,9 @@ which skips mod registration and takes the legacy renderer even on new builds.
 Python formatters, make the matching change in `claude-mod/hooks/format.ts`;
 the mod's tests hold the TypeScript to cases generated from Python. Generate
 them into a temporary mod copy with
-`python scripts/verify_claude_mod_parity.py --write <path>/claude-mod/hooks/parity-cases.ts`,
-then run `claude plugin test <path>/claude-mod`; this is a local-only check
-(CI has no `claude` binary), see `SMOKE.md`.
+`python3 scripts/verify_claude_mod_parity.py --write <path>/claude-mod/hooks/parity-cases.ts`
+(Windows: `python`), then run `claude plugin test <path>/claude-mod`; this is a
+local-only check (CI has no `claude` binary), see `SMOKE.md`.
 
 `subagentStatusLine` is documented for classic Task-tool subagents only
 (`/en/sub-agents`). Agent Teams teammates (`run_in_background: true` + a

@@ -39,7 +39,7 @@ _RATES = {
 }
 
 # Cache hits bill at 0.1x base input except on Fable 5.1/5.2 and Mythos 5.1/5.2
-# (0.025x) and Opus 5.5 and Sonnet 5.5 (0.05x).
+# (0.025x) and Opus 5.5/5.6 and Sonnet 5.5/5.6 (0.05x).
 CACHE_READ_MULT = 0.1
 
 _HAIKU_5_5_RE = re.compile(r"haiku-5[-.]5")
@@ -47,22 +47,22 @@ _HAIKU_5_5_TIER_TOKENS = 100_000
 _HAIKU_5_5_HIGH_ROW = (0.50, 2.50, CACHE_READ_MULT)
 
 # (pattern, input_per_mtok, output_per_mtok, cache_read_multiplier), first match
-# wins. "sonnet-5" does NOT match "claude-sonnet-4-5". Sonnet 5 and 5.5 bill
-# $2/$10 ($0.10/MTok 0.05x cache reads on 5.5, $0.20/MTok 0.1x on 5): the
+# wins. "sonnet-5" does NOT match "claude-sonnet-4-5". Sonnet 5, 5.5 and 5.6 bill
+# $2/$10 ($0.10/MTok 0.05x cache reads on 5.5/5.6, $0.20/MTok 0.1x on 5): the
 # introductory price became the standard one and the planned 2026-09-01 step to
 # $3/$15 never happened. Haiku 5.5 bills $0.10/$0.50 up to 100,000 prompt tokens
 # per request and $0.50/$2.50 above 100,000 (both with 0.1x cache reads).
 _VERSION_PRICES = (
     (re.compile(r"(fable|mythos)-5[-.]2"), 8.0, 40.0, 0.025),
     (re.compile(r"(fable|mythos)-5[-.]1"), 10.0, 50.0, 0.025),
-    (re.compile(r"opus-5[-.]5"), 4.0, 20.0, 0.05),
+    (re.compile(r"opus-5[-.][56]"), 4.0, 20.0, 0.05),
     (
         re.compile(r"opus-4(?:-1)?(?:[-@]\d{8})?(?:-v\d+(?::\d+)?)?(?:\[|$)"),
         15.0,
         75.0,
         CACHE_READ_MULT,
     ),
-    (re.compile(r"sonnet-5[-.]5"), 2.0, 10.0, 0.05),
+    (re.compile(r"sonnet-5[-.][56]"), 2.0, 10.0, 0.05),
     (re.compile(r"sonnet-5(?:-|\[|$)"), 2.0, 10.0, CACHE_READ_MULT),
     (_HAIKU_5_5_RE, 0.10, 0.50, CACHE_READ_MULT),
     (re.compile(r"haiku-3-5|3-5-haiku"), 0.8, 4.0, CACHE_READ_MULT),

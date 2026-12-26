@@ -113,8 +113,9 @@ identity); fields are omitted when their data isn't available:
   after the prior turn (compaction, tool-reorder busts) are deliberately not
   counted as TTL. `~$X.XX` is the rewrite's write cost at its real TTL
   multiplier (1.25x for 5m, 2x for 1h) minus what a warm read (at the model's
-  cache-read multiplier: 0.1x default, 0.05x on Opus 5.5 and Sonnet 5.5, 0.025x
-  on Fable/Mythos 5.1 and 5.2) would have cost. Subagent transcripts are excluded.
+  cache-read multiplier: 0.1x default, 0.05x on Opus 5.5/5.6 and Sonnet
+  5.5/5.6, 0.025x on Fable/Mythos 5.1 and 5.2) would have cost. Subagent
+  transcripts are excluded.
 - **Quota** - labeled `5h:` and `wk:`, your 5-hour and 7-day Claude Code
   rate-limit utilization. Each is followed by a **pace projection** in
   absolute hours: `+0.4h` means you're on track to finish the window with 24

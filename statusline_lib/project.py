@@ -1,8 +1,6 @@
-"""Pure quota-pace projection math: two window-local signals (cumulative pace + a current-rate forecast chosen from three estimators).
+"""Pure quota-pace projection math: two window-local signals (cumulative pace + a current-rate forecast from a named estimator).
 
-No I/O and no clock. `pace.py` feeds this live window data and
-`scripts/backtest_pace.py` feeds it replayed historical windows through the
-SAME `project_delta`, so the backtest exercises the shipped projection path.
+No I/O and no clock. `pace.py` feeds this live window data.
 
 Two signals (both sourced from the current rate-limit window only):
   * cumulative pace -- util/elapsed projected to reset (the simple run-rate).
@@ -14,17 +12,20 @@ Both deltas are shrunk toward 0 ("on track to 100% at reset") early in the
 window by a warmup prior, so a fresh window reads ~0h instead of exploding on a
 tiny elapsed denominator.
 
+Estimator contract: `estimator(hourly_burn, params) -> dollars per hour`.
+`hourly_burn` is a list of dollars burned in each hour of the window, oldest
+first. `params` is DEFAULT_PARAMS overlaid with the caller's keys. Return a
+non-negative float, 0.0 for an empty series. Adding an estimator is one function,
+one `_ESTIMATORS` entry and a check in `scripts/verify_pace_projection.py`.
+
 Imports: none from sibling modules (leaf module, like base).
 """
 
-# Shipped defaults. `estimator` was chosen empirically by scripts/backtest_pace.py
-# over 9 real weekly windows: trailing-24h had by far the lowest jumpiness (a
-# stable arrow), while ewma/slope exploded on bursty real usage (recent burn -> 0
-# sends the projected time-to-100% to infinity). See the plan/PR for the table.
+# Shipped defaults.
 DEFAULT_PARAMS = {
     "estimator": "trailing_hours",
-    "window_hours": 24.0,  # trailing_hours / recent_slope: how much recent tail to average
-    "lambda": 0.5,  # ewma only: per-hour decay weight (0<lambda<1; unused by trailing_hours)
+    "window_hours": 24.0,  # trailing_hours only: how much recent tail to average
+    "lambda": 0.9,  # ewma only: per-hour decay weight (0<lambda<1)
     "warmup_seconds": 18 * 3600,  # day-1 prior horizon
 }
 
@@ -52,37 +53,21 @@ def _ewma_rate(hourly_burn, params):
     return weighted / norm if norm else 0.0
 
 
-def _recent_slope_rate(hourly_burn, params):
-    """Least-squares fit over the recent tail; return the projected next-hour
-    level (clamped non-negative). Falls back to the last value for <2 points."""
-    n = max(2, round(params["window_hours"]))
-    recent = hourly_burn[-n:]
-    count = len(recent)
-    if count < 2:
-        return recent[-1] if recent else 0.0
-    xs = list(range(count))
-    mean_x = sum(xs) / count
-    mean_y = sum(recent) / count
-    # xs are distinct integers and count >= 2 here, so denom is always > 0.
-    denom = sum((x - mean_x) ** 2 for x in xs)
-    slope = sum((xs[i] - mean_x) * (recent[i] - mean_y) for i in range(count)) / denom
-    return max(0.0, mean_y + slope * (xs[-1] - mean_x + 1))
-
-
 _ESTIMATORS = {
     "trailing_hours": _trailing_hours_rate,
     "ewma": _ewma_rate,
-    "recent_slope": _recent_slope_rate,
 }
 
 
 def current_rate(hourly_burn, params=None):
-    """Recent $/h burn via the params-selected estimator (defaults to ewma).
+    """Recent $/h burn via the params-selected estimator.
+
+    An unknown name uses the default, trailing_hours.
 
     params may be a partial dict; missing keys fall back to DEFAULT_PARAMS.
     """
     params = {**DEFAULT_PARAMS, **(params or {})}
-    estimator = _ESTIMATORS.get(params["estimator"], _ewma_rate)
+    estimator = _ESTIMATORS.get(params["estimator"], _trailing_hours_rate)
     return estimator(hourly_burn, params)
 
 

@@ -181,11 +181,10 @@ identity); fields are omitted when their data isn't available:
   As after a detected drop, a session shows weekly pace again once its reading
   changes; the Fable field follows at its next quota refresh.
 
-  The trailing-24h current-rate estimator was chosen empirically: a backtest
-  (`scripts/backtest_pace.py`) replays candidate estimators against
-  reconstructed historical windows, and trailing-24h was by far the most stable
-  (EWMA/slope variants flap or explode on bursty usage). The shipped default
-  lives in `statusline_lib/project.py` (`DEFAULT_PARAMS`).
+  The current rate comes from a named estimator. The default is
+  `trailing_hours`, the mean burn over the trailing 24 hours of the window, and
+  `ewma` ships as a second implementation. The estimator contract is documented
+  in the `statusline_lib/project.py` module docstring.
 - **Quota sample log** - side effect, no display. A render hands its
   `rate_limits` snapshot to the logger, which samples each due window whose
   `used_percentage` is numeric (`five_hour`, `seven_day`, and any other window

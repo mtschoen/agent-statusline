@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from statusline_lib.project import (
+    _ESTIMATORS,
     DEFAULT_PARAMS,
     current_rate,
     project_delta,
@@ -33,7 +34,7 @@ def _check_estimators_pick_recent(failures):
     """A burn that ramps up reads hotter under every estimator than its flat mean."""
     ramp = [1.0, 1.0, 1.0, 10.0, 10.0, 10.0]
     flat_mean = sum(ramp) / len(ramp)
-    for est in ("trailing_hours", "ewma", "recent_slope"):
+    for est in ("trailing_hours", "ewma"):
         rate = current_rate(
             ramp, _params(estimator=est, window_hours=3, **{"lambda": 0.5})
         )
@@ -133,49 +134,59 @@ def _check_partial_params(failures):
         )
 
 
-def _check_trailing_hours_empty(failures):
-    # project.py line 35: _trailing_hours_rate returns 0.0 for an empty hourly list.
-    from statusline_lib.project import _trailing_hours_rate
-
-    result = _trailing_hours_rate([], _params())
-    if result != 0.0:
-        failures.append(f"_trailing_hours_rate([]) should return 0.0; got {result!r}")
+def _check_empty_series(failures):
+    for name in ("trailing_hours", "ewma"):
+        result = current_rate([], _params(estimator=name))
+        if result != 0.0:
+            failures.append(f"{name} on an empty series should be 0.0; got {result!r}")
 
 
-def _check_ewma_empty(failures):
-    # project.py line 44: _ewma_rate returns 0.0 for an empty hourly list.
-    from statusline_lib.project import _ewma_rate
-
-    result = _ewma_rate([], _params())
-    if result != 0.0:
-        failures.append(f"_ewma_rate([]) should return 0.0; got {result!r}")
-
-
-def _check_recent_slope_single_point(failures):
-    # project.py line 62: _recent_slope_rate falls back to the last value when
-    # the recent tail has fewer than 2 points.
-    from statusline_lib.project import _recent_slope_rate
-
-    # window_hours=24 but only 1 bucket provided -> count < 2 -> returns recent[-1].
-    result = _recent_slope_rate([7.5], _params(window_hours=24))
-    if result != 7.5:
+def _check_ewma_respects_lambda(failures):
+    """A smaller lambda weights the most recent burn more heavily."""
+    ramp = [1.0, 1.0, 1.0, 10.0, 10.0, 10.0]
+    steep = current_rate(ramp, _params(estimator="ewma", **{"lambda": 0.5}))
+    shallow = current_rate(ramp, _params(estimator="ewma", **{"lambda": 0.9}))
+    flat_mean = sum(ramp) / len(ramp)
+    if not steep > shallow > flat_mean:
         failures.append(
-            f"_recent_slope_rate with 1 point should return that value; got {result!r}"
+            f"ewma should order lambda 0.5 > 0.9 > flat mean; got {steep:.2f}, "
+            f"{shallow:.2f}, {flat_mean:.2f}"
         )
 
 
-def _check_recent_slope_constant(failures):
-    # A constant series has slope 0, so the projection equals the mean. (Note:
-    # the denom==0 guard on project.py line 68 is unreachable in practice -- xs
-    # is range(count) with count >= 2, which always has positive x-variance; the
-    # count < 2 case returns earlier. This check pins the flat-slope behavior.)
-    from statusline_lib.project import _recent_slope_rate
+def _check_unknown_name_reads_as_default(failures):
+    ramp = [1.0, 1.0, 1.0, 10.0, 10.0, 10.0]
+    for name in ("no_such_estimator", "recent_slope"):
+        rate = current_rate(ramp, _params(estimator=name, window_hours=4))
+        if rate != 7.75:
+            failures.append(
+                f"{name} should read as trailing_hours 7.75; got {rate:.2f}"
+            )
 
-    result = _recent_slope_rate([3.0, 3.0], _params(window_hours=2))
-    if abs(result - 3.0) > 1e-9:
-        failures.append(
-            f"_recent_slope_rate with constant series should return mean_y=3.0; got {result!r}"
+
+def _check_added_estimator_is_routed(failures):
+    """One function plus one dispatch entry reaches both public entry points."""
+    calls = []
+
+    def probe(hourly_burn, params):
+        calls.append((list(hourly_burn), params["estimator"]))
+        return 4.0
+
+    _ESTIMATORS["probe"] = probe
+    try:
+        params = _params(estimator="probe", warmup_seconds=1)
+        rate = current_rate([1.0, 2.0], params)
+        _, delta = project_delta(
+            [1.0, 1.0], 50.0, 2 * _HOUR, _HOUR, _WEEKLY_PERIOD_SECONDS, params
         )
+    finally:
+        del _ESTIMATORS["probe"]
+    # 4 $/h against 2 $ for 50% is 100 %/h: the other 50% takes half an hour.
+    expected_delta = 0.5 * _HOUR - _HOUR
+    if rate != 4.0 or delta is None or abs(delta - expected_delta) > 1e-6:
+        failures.append(f"added estimator not routed: rate {rate!r}, delta {delta!r}")
+    if calls != [([1.0, 2.0], "probe"), ([1.0, 1.0], "probe")]:
+        failures.append(f"added estimator received unexpected calls: {calls!r}")
 
 
 def _check_is_on_target_warmup_not_passed(failures):
@@ -200,10 +211,10 @@ def check(failures):
     _check_degenerate_window(failures)
     _check_bad_util(failures)
     _check_partial_params(failures)
-    _check_trailing_hours_empty(failures)
-    _check_ewma_empty(failures)
-    _check_recent_slope_single_point(failures)
-    _check_recent_slope_constant(failures)
+    _check_empty_series(failures)
+    _check_ewma_respects_lambda(failures)
+    _check_unknown_name_reads_as_default(failures)
+    _check_added_estimator_is_routed(failures)
     _check_is_on_target_warmup_not_passed(failures)
 
 

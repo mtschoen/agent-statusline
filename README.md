@@ -285,16 +285,30 @@ identity); fields are omitted when their data isn't available:
   fields it **survives `STATUSLINE_HIDE_COST`**; it's gated only by width
   (drops fairly early in compact mode). Omitted until something has changed.
 
-**Line 3** - session timing, then the weekly-quota exhaustion clock (only past
-90%), then the live turn beacon. Any part may be absent: the timing shows
-whenever the payload carries durations (almost always), the exhaustion clock
-only when the weekly quota is over 90% _and_ projected to run out before reset,
-the beacon only while a turn is in flight, so line 3 appears more often than
-before. Example:
+**Line 3** - the Remote Control indicator, then session timing, the
+weekly-quota exhaustion clock (only past 90%), and the live turn beacon. The
+indicator is always there, so line 3 always shows for Claude Code sessions
+(Antigravity CLI has no indicator). The other parts may be absent: the timing
+shows whenever the payload carries durations (almost always), the exhaustion
+clock only when the weekly quota is over 90% _and_ projected to run out before
+reset, the beacon only while a turn is in flight. Example:
 
 ```
-⏳ 1h02m · 27m api  ·  ⏱ turn 14:32 (8m) · step 14:38 (2m) · ~5m · resolving merge conflict  ·  ~17m calibrated (3.5×)
+● rc  ·  ⏳ 1h02m · 27m api  ·  ⏱ turn 14:32 (8m) · step 14:38 (2m) · ~5m · resolving merge conflict  ·  ~17m calibrated (3.5×)
 ```
+
+- **Remote Control** (`● rc` / `○ rc`) - a green filled dot while the session
+  has an active Remote Control connection, a ghosted hollow one otherwise,
+  including while it is still connecting. The source is
+  `CLAUDE_CODE_BRIDGE_SESSION_ID`, which Claude Code
+  [documents](https://code.claude.com/docs/en/env-vars) as set only during a
+  connection (v2.1.199+); the status line input JSON has no such field. The
+  documentation names Bash and hook subprocesses only: that the status line
+  command gets the variable too was observed on 2.1.357 and may change, in
+  which case the indicator would read `○ rc` for every session. A
+  Claude Code session launched from inside a connected session's shell
+  inherits the variable and shows `● rc` until it connects and disconnects
+  itself.
 
 - **Session timing** (`⏳ 1h02m · 27m api`) - wall-clock time the session has
   existed (`cost.total_duration_ms`) and time spent in model calls
@@ -350,8 +364,8 @@ renderings replace the normal layout when something is off:
   during a live turn. The agent has gone heads-down on its own promise
   to check in.
 
-When the agent emits an `end` beacon, line 3 disappears until the next
-turn opens a new beacon lifecycle.
+When the agent emits an `end` beacon, the beacon part of line 3 disappears until
+the next turn opens a new beacon lifecycle.
 
 ## Color thresholds
 

@@ -343,6 +343,10 @@ def request_render(kind, payload, info):
     # The harness sets COLUMNS on this client, but the render happens in the
     # server, which never sees this environment: compact.py's auto-shrink only
     # works if the width travels with the request.
+    # Likewise for Remote Control: only this process's environment has the
+    # variable Claude Code sets while the session is connected.
+    connected = bool(os.environ.get("CLAUDE_CODE_BRIDGE_SESSION_ID"))
+    payload = dict(payload, remote_control=connected)
     request = {"kind": kind, "payload": payload, "version": info.get("version")}
     request["columns"] = columns if columns > 0 else None
     client_socket = None

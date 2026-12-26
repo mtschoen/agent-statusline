@@ -1,7 +1,7 @@
 """Claude Code and Antigravity CLI status-line render: line 1 (host, cwd,
 git ref, session-id badge, turn count, session title), line 2 (the
-compact-mode orchestration around render_line2), and line 3 (session
-timing, weekly-quota exhaustion, teammates, live beacon, previous-render
+compact-mode orchestration around render_line2), and line 3 (Remote Control,
+session timing, weekly-quota exhaustion, teammates, live beacon, previous-render
 suffix).
 
 Extracted from statusline.py so the resident server can render this
@@ -49,6 +49,7 @@ from statusline_lib.badge import ctx_window_for_model
 from statusline_lib.beacon import _find_session_jsonl
 from statusline_lib.gitref import _git_ref_raw_cached
 from statusline_lib.quota_history import record_weekly_rate_limits
+from statusline_lib.remote_control import format_remote_control
 from statusline_lib.render_line2 import Line2Inputs, hide_cost, render_line2
 from statusline_lib.rendertimer import format_render_suffix
 from statusline_lib.utilization_log import capture_utilization_samples
@@ -283,6 +284,39 @@ def _resolve_cost_summary(cost, walk, is_agy):
     return format_cost_with_subagents(authoritative_total, walk["cost"], subagent_cost)
 
 
+def _line3(payload, walk, now, rate_limits, transcript_path, state_directory):
+    # The Remote Control indicator (always, for Claude Code, and first
+    # so it never moves), session wall/api timing, then the weekly-quota
+    # exhaustion clock (only past 90% and projected to run out before reset),
+    # then the live turn beacon + calibrated ETA (only while a turn is in
+    # flight). The rest may be absent; join with the beacon's separator.
+    session_id = payload.get("session_id") or payload.get("conversation_id") or ""
+    cost = payload.get("cost") or {}
+    is_agy = payload.get("product") == "antigravity"
+    remote_control = (
+        None if is_agy else format_remote_control(payload.get("remote_control"))
+    )
+    first_ts = walk.get("first_ts")
+    timing_cost = (
+        cost
+        if cost.get("total_duration_ms") or not first_ts or now <= first_ts
+        else {**cost, "total_duration_ms": int((now - first_ts) * 1000)}
+    )
+    return "  ·  ".join(
+        part
+        for part in (
+            remote_control,
+            format_session_timing(timing_cost),
+            weekly_exhaustion(rate_limits),
+            format_teammates(session_id, transcript_path, app_dir(), now),
+            format_agy_subagents(payload.get("subagents")),
+            _beacon_line(session_id),
+            format_render_suffix(session_id, state_directory),
+        )
+        if part
+    )
+
+
 def render_claude_statusline(
     payload, cwd, walk, now, *, state_directory=None, session_count=None, agy_model=None
 ):
@@ -375,27 +409,8 @@ def render_claude_statusline(
     flags = resolve_flags(lambda f: render_line2(f, line2_inputs), terminal_width_hint)
     line2 = render_line2(flags, line2_inputs)
 
-    # Line 3: session wall/api timing (always available), then the weekly-quota
-    # exhaustion clock (only past 90% and projected to run out before reset),
-    # then the live turn beacon + calibrated ETA (only while a turn is in
-    # flight). Any may be absent; join with the same separator the beacon uses.
-    first_ts = walk.get("first_ts")
-    timing_cost = (
-        cost
-        if cost.get("total_duration_ms") or not first_ts or now <= first_ts
-        else {**cost, "total_duration_ms": int((now - first_ts) * 1000)}
-    )
-    line3 = "  ·  ".join(
-        part
-        for part in (
-            format_session_timing(timing_cost),
-            weekly_exhaustion(effective_rate_limits),
-            format_teammates(session_id, transcript_path, app_dir(), now),
-            format_agy_subagents(payload.get("subagents")),
-            _beacon_line(session_id),
-            format_render_suffix(session_id, state_directory),
-        )
-        if part
+    line3 = _line3(
+        payload, walk, now, effective_rate_limits, transcript_path, state_directory
     )
 
     return "\n".join(part for part in (line1, line2, line3) if part)

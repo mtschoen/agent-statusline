@@ -15,8 +15,10 @@ status line applies: prefs file (this CLI) > settings.json `env` > built-in defa
 The CLI lives at the agent-statusline repo root. Run it via Bash:
 
 ```
-python ~/agent-statusline/statusline_ctl.py <command>
+python3 ~/agent-statusline/statusline_ctl.py <command>
 ```
+
+On Windows, use `python` in place of `python3`.
 
 (If the repo is elsewhere, use that path. A `statusline-ctl` PATH shim, if the
 user has installed one, also works.)

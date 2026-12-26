@@ -174,8 +174,9 @@ identity); fields are omitted when their data isn't available:
 
   Detection is per machine, so a host with no live session at the drop keeps
   measuring from the window start. Repair it with
-  `python statusline_ctl.py quota-reset set <weekly|fable> <time>` (unix
-  seconds, or ISO 8601 with an offset) or `quota-reset clear <weekly|fable>`.
+  `python3 statusline_ctl.py quota-reset set <weekly|fable> <time>` (unix
+  seconds, or ISO 8601 with an offset) or `quota-reset clear <weekly|fable>`
+  (Windows: `python`).
   As after a detected drop, a session shows weekly pace again once its reading
   changes; the Fable field follows at its next quota refresh.
 
@@ -212,8 +213,8 @@ identity); fields are omitted when their data isn't available:
   write leaves the affected windows due for the next render. Failures
   never affect the render and are reported to `.statusline-error.log` when
   that sink is writable. Turn it off with
-  `python statusline_ctl.py set utilization-log off`
-  (`STATUSLINE_UTILIZATION_LOG=0`).
+  `python3 statusline_ctl.py set utilization-log off`
+  (`STATUSLINE_UTILIZATION_LOG=0`; Windows: `python`).
 - **Fable quota** - labeled `fable:`, the Anthropic Fable weekly quota pool
   utilization and pace projection (`fable: P% ±Hh`) exposed by the fleet quota
   dashboard. Claude Code's stdin payload already carries the `default` pool's
@@ -878,15 +879,16 @@ default**.
 Antigravity reads its own `~/.gemini/antigravity-cli/.statusline-prefs.json`
 instead of the Claude Code prefs file.
 
-Manage the prefs file with `statusline_ctl.py` rather than editing it by hand:
+Manage the prefs file with `statusline_ctl.py` rather than editing it by hand
+(on Windows, use `python` in place of `python3`):
 
 ```
-python statusline_ctl.py list                 # every setting + effective value
-python statusline_ctl.py set cost off          # hide all $ figures, live
-python statusline_ctl.py set compact always     # force maximum compaction
-python statusline_ctl.py set target-rate auto    # derive the →$ target
-python statusline_ctl.py set beacon off          # hide the progress-beacon ETA
-python statusline_ctl.py reset target-rate        # fall back to env/default
+python3 statusline_ctl.py list                 # every setting + effective value
+python3 statusline_ctl.py set cost off          # hide all $ figures, live
+python3 statusline_ctl.py set compact always     # force maximum compaction
+python3 statusline_ctl.py set target-rate auto    # derive the →$ target
+python3 statusline_ctl.py set beacon off          # hide the progress-beacon ETA
+python3 statusline_ctl.py reset target-rate        # fall back to env/default
 ```
 
 Friendly keys map to the env vars: `cost` (`STATUSLINE_HIDE_COST`, inverted),
@@ -1077,12 +1079,13 @@ update takes effect on the session's next render rather than never.
 The `SessionStart` hook that `install.sh` / `install.bat` register runs
 `statusline_client.py --ensure-server` once per session start, so the first
 real render of a session rarely pays the cost of spawning a server itself.
-Manage a running server directly:
+Manage a running server directly (on Windows, use `python` in place of
+`python3`):
 
 ```
-python statusline_ctl.py server status    # pid, port, version, uptime
-python statusline_ctl.py server stop      # ask it to shut down
-python statusline_ctl.py server restart   # stop it, then start a fresh one
+python3 statusline_ctl.py server status    # pid, port, version, uptime
+python3 statusline_ctl.py server stop      # ask it to shut down
+python3 statusline_ctl.py server restart   # stop it, then start a fresh one
 ```
 
 ## Logs

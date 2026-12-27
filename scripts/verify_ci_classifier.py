@@ -90,9 +90,15 @@ def main():
         "needs.changes.outputs.pin_only == 'true')"
     )
     check(
-        "failed classifier still runs Linux jobs",
+        "failed classifier still runs lint and core jobs",
         workflow.count(f"if: ${{{{ {guard} }}}}\n"),
-        3,
+        2,
+    )
+    linux_guard = guard + " && vars.LINUX_CI != 'off'"
+    check(
+        "failed classifier preserves the Linux switch",
+        workflow.count(f"if: ${{{{ {linux_guard} }}}}\n"),
+        2,
     )
     windows_guard = guard + " && vars.WINDOWS_CI != 'off'"
     check(

@@ -14,12 +14,39 @@ concurrency:
 jobs:
   changes:
     name: Classify changed paths
-    runs-on: ubuntu-latest
+    runs-on: platform-agnostic-light
     timeout-minutes: 5
     outputs:
       pin_only: ${{ steps.classify.outputs.pin_only }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve Python (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pythonDirectory = & (Join-Path $env:SCHOEN_LAB_TOOL_STORE_ROOT "resolver/use-tool.ps1") python --add-to-path
+          if ($LASTEXITCODE -ne 0) { throw "Fleet Python resolver failed." }
+          $pythonExe = Join-Path $pythonDirectory "python.exe"
+          if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) { throw "python.exe missing in '$pythonDirectory'." }
+          $pythonVersion = & $pythonExe --version
+          if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.(11|14)\.\d+$') { throw "Unexpected '$pythonVersion'." }
+          Add-Content -Path $env:GITHUB_ENV -Value "CI_PYTHON=$pythonExe"
+
+      - name: Resolve Python (POSIX)
+        if: ${{ runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python_bin="$(command -v python3 || true)"
+          if [ -z "$python_bin" ]; then
+            echo "python3 not found on PATH" >&2
+            exit 1
+          fi
+          "$python_bin" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'
+          echo "CI_PYTHON=$python_bin" >> "$GITHUB_ENV"
+
       # A pull request whose only changed path is .aislop/fork-commit (an
       # automatic aislop pin bump) has nothing for the build and test jobs to
       # verify, so they skip after a successful pin-only classification. The
@@ -30,7 +57,8 @@ jobs:
       # jobs. The separate aislop workflow is unaffected.
       - name: Classify changed paths (pin-only PR)
         id: classify
-        run: python3 ci/classify-changed-paths.py
+        shell: bash
+        run: '"$CI_PYTHON" ci/classify-changed-paths.py'
 
   lint:
     name: Lint (Linux)
@@ -59,48 +87,122 @@ jobs:
         # drop the `|| true` to make it a hard gate like ruff.
         run: shellcheck $(git ls-files '*.sh') || true
 
-  test:
-    name: Unit tests (Linux)
+  test-core:
+    name: Test (core)
     needs: changes
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.pin_only == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: platform-agnostic-light
+    timeout-minutes: 15
+    env:
+      # Force UTF-8 so the statusline's glyphs (yin-yang, arrows, dots) don't trip
+      # UnicodeEncodeError on the Windows console's cp1252 codepage.
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run verification scripts (coverage-gated)
-        # Run every scripts/verify_*.py under coverage; collect failures so one
-        # bad script doesn't mask the others. statusline_lib is held at 100%
-        # line coverage (reached 2026-06-10; see TEST-REPORT.md) -- the report
-        # step fails the job on any uncovered line, same as a test failure.
+      - name: Isolate HOME and XDG paths (macOS)
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
         run: |
-          fail=0
-          for t in scripts/verify_*.py; do
-            echo "=== $t ==="
-            python -m coverage run -a "$t" || fail=1
+          set -euo pipefail
+          isolated_home="$(mktemp -d "$RUNNER_TEMP/home.XXXXXX")"
+          mkdir -p "$isolated_home/.config" "$isolated_home/.cache" "$isolated_home/.local/share" "$isolated_home/.local/state"
+          {
+            echo "HOME=$isolated_home"
+            echo "XDG_CONFIG_HOME=$isolated_home/.config"
+            echo "XDG_CACHE_HOME=$isolated_home/.cache"
+            echo "XDG_DATA_HOME=$isolated_home/.local/share"
+            echo "XDG_STATE_HOME=$isolated_home/.local/state"
+          } >> "$GITHUB_ENV"
+
+      - name: Resolve baked Python (Linux)
+        if: ${{ runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python_bin=""
+          for candidate in python python3; do
+            resolved="$(command -v "$candidate" || true)"
+            if [ -n "$resolved" ] && "$resolved" -c 'import coverage, psutil' 2>/dev/null; then
+              python_bin="$resolved"
+              break
+            fi
           done
-          python -m coverage report -m --include="statusline_lib/*" --fail-under=100 || fail=1
-          # Emit coverage.json (statusline_lib scope, matching the gate above) for
-          # the pr-crew/coverage status post below. Generated even when the gate
-          # fails so pr-crew reads the real number, not a missing status.
-          python -m coverage json --include="statusline_lib/*" -o coverage.json || fail=1
-          exit $fail
+          if [ -z "$python_bin" ]; then
+            echo "No baked Python with coverage and psutil found on PATH" >&2
+            exit 1
+          fi
+          "$python_bin" --version
+          echo "CI_PYTHON=$python_bin" >> "$GITHUB_ENV"
+
+      - name: Resolve Python and deps (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pythonDirectory = & (Join-Path $env:SCHOEN_LAB_TOOL_STORE_ROOT "resolver/use-tool.ps1") python --add-to-path
+          if ($LASTEXITCODE -ne 0) { throw "Fleet Python resolver failed." }
+          $pythonExe = Join-Path $pythonDirectory "python.exe"
+          if (-not (Test-Path -LiteralPath $pythonExe -PathType Leaf)) { throw "python.exe missing in '$pythonDirectory'." }
+          $env:PATH = "$pythonDirectory;$env:PATH"
+          $pythonVersion = & $pythonExe --version
+          if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.(11|14)\.\d+$') { throw "Unexpected '$pythonVersion'." }
+          Write-Host $pythonVersion
+          & $pythonExe -m pip install psutil coverage
+          if ($LASTEXITCODE -ne 0) { throw "Failed to install psutil and coverage." }
+          Add-Content -Path $env:GITHUB_ENV -Value "CI_PYTHON=$pythonExe"
+
+      - name: Provision per-job venv (macOS)
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python_bin="$(command -v python3 || true)"
+          if [ -z "$python_bin" ]; then
+            echo "python3 not found on PATH" >&2
+            exit 1
+          fi
+          "$python_bin" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+          "$python_bin" --version
+          venv_dir="$RUNNER_TEMP/venv"
+          "$python_bin" -m venv "$venv_dir"
+          "$venv_dir/bin/python" -m pip install psutil coverage
+          echo "CI_PYTHON=$venv_dir/bin/python" >> "$GITHUB_ENV"
+
+      - name: Run verification scripts (coverage-gated)
+        shell: bash
+        run: '"$CI_PYTHON" ci/run-verify.py --coverage --coverage-json coverage.json'
 
       - name: Post pr-crew/coverage status
         # Posts the measured percent as a Gitea commit status (context
         # pr-crew/coverage) that pr-crew's coverage gate reads. Runs on every
         # event including failure (if: always()) so the status always reflects
         # the latest run; the helper posts state=error if coverage.json is
-        # missing. Only the Linux job posts to avoid double-posting the same SHA.
+        # missing. Only Test (core) posts to avoid double-posting the same SHA.
         if: always()
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 ci/post-coverage-status.py
+          RUNNER_OS_NAME: ${{ runner.os }}
+        run: '"${CI_PYTHON:-$([ "$RUNNER_OS_NAME" = Windows ] && echo python || echo python3)}" ci/post-coverage-status.py --runner-os "$RUNNER_OS_NAME"'
+
+  test-linux:
+    name: Test (Linux)
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.pin_only == 'true') && vars.LINUX_CI != 'off' }}
+    runs-on: linux-light
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run OS-specific verification scripts
+        run: python ci/run-verify.py --only-os-specific
 
   test-py39:
     name: Unit tests (Linux, Python 3.9 floor)
     needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.pin_only == 'true') }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.pin_only == 'true') && vars.LINUX_CI != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -108,25 +210,20 @@ jobs:
 
       # The supported floor is python_floor.MIN_PYTHON (3.9, what stock macOS
       # ships). Always provision it explicitly rather than trusting the baked
-      # toolchain, which is the newer interpreter the main test job uses.
+      # toolchain, which is the newer interpreter Test (core) uses.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
       - name: Run verification scripts (no coverage gate)
         # The 100% statusline_lib coverage gate runs on the newer interpreter
-        # in "Unit tests (Linux)": a few lines (the tomllib arms) are
-        # version-specific, so coverage is only meaningful there.
+        # in "Test (core)": a few lines (the tomllib arms) are version-specific,
+        # so coverage is only meaningful there.
         run: |
           python --version
-          fail=0
-          for t in scripts/verify_*.py; do
-            echo "=== $t ==="
-            python "$t" || fail=1
-          done
-          exit $fail
+          python ci/run-verify.py
 
   test-windows:
-    name: Unit tests (Windows)
+    name: Test (Windows)
     needs: changes
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.pin_only == 'true') && vars.WINDOWS_CI != 'off' }}
     runs-on: windows-latest
@@ -162,35 +259,12 @@ jobs:
 
       - name: Install optional runtime deps
         # psutil exercises the real process-enumeration path in the active-session
-        # check instead of the mtime fallback (matches the Linux test job).
-        # coverage powers the 100% line-coverage gate below.
-        # python -m pip, not bare pip: python-build-standalone install_only
-        # Windows archives ship pip as a module only (Scripts\ holds a single
-        # .empty placeholder, no pip.exe shim), so bare `pip` fails on any
-        # freshly provisioned runner (2026-07-16, first run on the chonkers box).
+        # check instead of the mtime fallback. python -m pip, not bare pip:
+        # python-build-standalone install_only Windows archives ship pip as a
+        # module only (no pip.exe shim).
         shell: pwsh
-        run: python -m pip install psutil coverage
+        run: python -m pip install psutil
 
-      - name: Check syntax (py_compile)
+      - name: Run OS-specific verification scripts
         shell: pwsh
-        run: |
-          $files = Get-ChildItem statusline_lib/*.py | ForEach-Object { $_.FullName }
-          $files += 'statusline.py', 'subagent_statusline.py', 'statusline_client.py', 'statusline_client_support.py', 'statusline_server.py', 'install.py', 'wrap_nudge.py'
-          python -m py_compile @files
-
-      - name: Run verification scripts (coverage-gated)
-        # The same scripts/verify_*.py suite the Linux job runs, on Windows,
-        # under the same 100% statusline_lib line-coverage gate (platform
-        # branches must be covered on BOTH OSes -- tests patch os.name to force
-        # the foreign arm).
-        shell: pwsh
-        run: |
-          $fail = 0
-          Get-ChildItem scripts/verify_*.py | ForEach-Object {
-            Write-Host "=== $($_.Name) ==="
-            python -m coverage run -a $_.FullName
-            if ($LASTEXITCODE -ne 0) { $fail = 1 }
-          }
-          python -m coverage report -m --include="statusline_lib/*" --fail-under=100
-          if ($LASTEXITCODE -ne 0) { $fail = 1 }
-          exit $fail
+        run: python ci/run-verify.py --only-os-specific

@@ -1,0 +1,83 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '27 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nightly-linux:
+    name: Nightly (Linux)
+    if: ${{ vars.LINUX_CI != 'off' && (github.event_name != 'schedule' || vars.NIGHTLY_CI != 'off') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run full verification suite (coverage-gated)
+        run: python ci/run-verify.py --coverage
+
+  nightly-windows:
+    name: Nightly (Windows)
+    if: ${{ vars.WINDOWS_CI != 'off' && (github.event_name != 'schedule' || vars.NIGHTLY_CI != 'off') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve Python 3.11 or 3.14 from the fleet tool store
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pythonDirectory = & (Join-Path $env:SCHOEN_LAB_TOOL_STORE_ROOT "resolver/use-tool.ps1") python --add-to-path
+          if ($LASTEXITCODE -ne 0) { throw "Fleet Python resolver failed." }
+          if (-not (Test-Path -LiteralPath (Join-Path $pythonDirectory "python.exe") -PathType Leaf)) { throw "python.exe missing." }
+          $env:PATH = "$pythonDirectory;$env:PATH"
+          $pythonVersion = python --version
+          if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch '^Python 3\.(11|14)\.\d+$') { throw "Unexpected '$pythonVersion'." }
+          Write-Host $pythonVersion
+      - name: Install optional runtime deps
+        shell: pwsh
+        run: python -m pip install psutil coverage
+      - name: Run full verification suite (coverage-gated)
+        shell: pwsh
+        run: python ci/run-verify.py --coverage
+
+  nightly-macos:
+    name: Nightly (macOS)
+    if: ${{ vars.MACOS_CI == 'on' && (github.event_name != 'schedule' || vars.NIGHTLY_CI != 'off') }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Isolate HOME and XDG paths
+        run: |
+          set -euo pipefail
+          isolated_home="$(mktemp -d "$RUNNER_TEMP/home.XXXXXX")"
+          mkdir -p "$isolated_home/.config" "$isolated_home/.cache" "$isolated_home/.local/share" "$isolated_home/.local/state"
+          {
+            echo "HOME=$isolated_home"
+            echo "XDG_CONFIG_HOME=$isolated_home/.config"
+            echo "XDG_CACHE_HOME=$isolated_home/.cache"
+            echo "XDG_DATA_HOME=$isolated_home/.local/share"
+            echo "XDG_STATE_HOME=$isolated_home/.local/state"
+          } >> "$GITHUB_ENV"
+      - name: Provision per-job venv
+        run: |
+          set -euo pipefail
+          python_bin="$(command -v python3 || true)"
+          [ -n "$python_bin" ] || { echo "python3 not found on PATH" >&2; exit 1; }
+          "$python_bin" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+          "$python_bin" --version
+          "$python_bin" -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install psutil coverage
+      - name: Run full verification suite (coverage-gated)
+        run: '"$RUNNER_TEMP/venv/bin/python" ci/run-verify.py --coverage'

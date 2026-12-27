@@ -19,23 +19,35 @@ once per machine after cloning:
 Verify with `git config core.hooksPath` (should print `hooks`). The hook resolves
 `ruff` from PATH, falling back to `python -m ruff` / `python3 -m ruff`.
 
-## Windows CI switch
+## CI OS switches
 
-The `Unit tests (Windows)` job in `.gitea/workflows/ci.yml` runs only while the
-repository Actions variable `WINDOWS_CI` is not `off`. The comparison ignores
-case, so `OFF` also disables it. While it is off the job reports `skipped`,
-which passes. To run Windows CI again, delete the variable or set it to `on`;
-the change applies from the next run.
+Per-OS test satellites and nightly legs in `.gitea/workflows/ci.yml` and
+`.gitea/workflows/nightly.yml` respect repository Actions variables:
+
+- `WINDOWS_CI`: disables `Test (Windows)` and `Nightly (Windows)` when set to
+  `off` (case-insensitive). Delete it or set `on` to re-enable.
+- `LINUX_CI`: disables `Test (Linux)`, `Unit tests (Linux, Python 3.9 floor)`
+  and `Nightly (Linux)` when set to `off`.
+- `MACOS_CI`: opt-in for `Nightly (macOS)` (runs only when set to `on`;
+  dormant by default).
+- `NIGHTLY_CI`: disables scheduled runs of `.gitea/workflows/nightly.yml` when
+  set to `off` (manual `workflow_dispatch` still runs).
+
+Neither `WINDOWS_CI` nor `LINUX_CI` ever skips `Classify changed paths`
+(`changes`) or `Test (core)`: both run on `platform-agnostic-light` so an
+offline OS pool cannot block PR verification.
 
 ## Pin-only pull requests skip the heavy jobs
 
 The `changes` job in `.gitea/workflows/ci.yml` runs `ci/classify-changed-paths.py`
-on pull requests. When the only path changed since the merge base is
-`.aislop/fork-commit` (an aislop pin bump), `Lint`, both Linux test jobs and the
-Windows job are skipped by a job-level `if:`; the separate aislop workflow still
-runs. Verify on the next real pin-only PR that Skipped satisfies the `*` context.
-Other non-cancelled runs, including pushes and classifier failures, run the Linux
-jobs and Windows unless `WINDOWS_CI` is `off`. Tests: `scripts/verify_ci_classifier.py`.
+on `platform-agnostic-light` on pull requests. When the only path changed since
+the merge base is `.aislop/fork-commit` (an aislop pin bump), `Lint (Linux)`,
+`Test (core)`, `Test (Linux)`, `Unit tests (Linux, Python 3.9 floor)` and
+`Test (Windows)` are skipped by a job-level `if:`; the separate aislop workflow
+still runs. Verify on the next real pin-only PR that Skipped satisfies the `*`
+context. Other non-cancelled runs, including pushes and classifier failures,
+run `Lint (Linux)`, `Test (core)`, and the enabled OS jobs. Tests:
+`scripts/verify_ci_classifier.py`.
 
 ## Python floor: 3.9, with an old-syntax guard
 
@@ -127,20 +139,22 @@ the checkout by one or more releases.
 
 
 The verify suite (`scripts/verify_*.py`) is held at **100% line coverage of
-`statusline_lib/`** (reached 2026-06-10). CI runs the suite under coverage on
-Linux AND Windows and fails below 100% - treat an uncovered line like a
-failing test. Platform branches must be covered on BOTH OSes: patch `os.name`
-in the test to force the foreign arm. Entry-point glue (statusline.py,
-subagent_statusline.py, qwen_statusline.py, kimi_statusline.py, install.py,
-wrap_nudge.py, statusline_client.py, statusline_client_support.py,
-statusline_server.py) is outside the measured scope - keep logic in
-`statusline_lib`, glue thin.
+`statusline_lib/`** (reached 2026-06-10). On pull requests and pushes, CI runs
+the full suite under coverage once in `Test (core)` on `platform-agnostic-light`
+via `ci/run-verify.py --coverage` and fails below 100% - treat an uncovered
+line like a failing test. Per-OS satellites (`Test (Linux)` and
+`Test (Windows)`) run `ci/run-verify.py --only-os-specific` without coverage,
+and `.gitea/workflows/nightly.yml` runs the full coverage-gated suite across
+Linux, Windows, and (once `MACOS_CI=on`) macOS. Platform branches must be
+covered on every OS: patch `os.name` in the test to force the foreign arm.
+Entry-point glue (statusline.py, subagent_statusline.py, qwen_statusline.py,
+kimi_statusline.py, install.py, wrap_nudge.py, statusline_client.py,
+statusline_client_support.py, statusline_server.py) is outside the measured
+scope - keep logic in `statusline_lib`, glue thin.
 
 Measure locally (bash; on Windows, use `python` in place of `python3`):
 
-    python3 -m coverage erase
-    for t in scripts/verify_*.py; do python3 -m coverage run -a "$t"; done
-    python3 -m coverage report -m --include="statusline_lib/*" --fail-under=100
+    python3 ci/run-verify.py --coverage
 
 Current numbers: `TEST-REPORT.md`. No pragmas or exclusions: dead code gets
 deleted, "unreachable" lines get restructured until the guard is live - the

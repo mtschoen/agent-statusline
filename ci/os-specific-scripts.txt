@@ -1,0 +1,22 @@
+# Verify scripts that exercise real host OS behavior (processes, sockets,
+# POSIX shells, or OS-only branches) and run on each OS satellite in ci.yml.
+# One script stem (or filename) per line; blank lines and `#` comments are
+# ignored. The nightly full suite runs every verify_*.py on every OS and
+# catches OS-only breaks in unlisted scripts.
+
+verify_process_safe
+verify_server_concurrency
+verify_server_concurrency_degradation
+verify_server_protocol
+verify_client_liveness
+verify_server_info_liveness
+verify_wrap_nudge
+verify_kimi_statusline_entry
+verify_qwen_statusline_entry
+verify_server_socket
+verify_interpreter_probe
+verify_interpreter_floor
+verify_prompt_reminder
+verify_wrap_nudge_python_floor
+verify_install_settings_merge
+verify_utilization_log

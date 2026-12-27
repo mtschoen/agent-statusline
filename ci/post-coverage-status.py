@@ -85,7 +85,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--coverage-json", default="coverage.json")
     parser.add_argument("--cobertura", nargs="+")
+    parser.add_argument("--runner-os", default="")
     arguments = parser.parse_args(argv[1:])
+    runner_os = arguments.runner_os.strip()
+    runner_label = f" ({runner_os})" if runner_os else ""
     try:
         if arguments.cobertura:
             percent = _percent_from_cobertura(arguments.cobertura)
@@ -93,11 +96,12 @@ def main(argv: list[str]) -> int:
             percent = _percent_from_coverage_json(arguments.coverage_json)
     except Exception as error:  # measurement failed -> post error, exit 0
         print(f"coverage measurement failed: {error}", file=sys.stderr)
-        _post("error", "coverage measurement failed")
+        _post("error", f"coverage measurement failed{runner_label}")
         return 0
     percent = round(percent, 2)
-    _post("success", f"{percent}% line coverage")
-    print(f"posted pr-crew/coverage success: {percent}% line coverage")
+    description = f"{percent}% line coverage{runner_label}"
+    _post("success", description)
+    print(f"posted pr-crew/coverage success: {description}")
     return 0
 
 

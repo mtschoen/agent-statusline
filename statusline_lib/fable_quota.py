@@ -1,79 +1,33 @@
-"""Anthropic Claude Fable-tier weekly quota display: `fable: P% ±Hh` on line 2.
-
-Data model:
-Schoen-lab's inference_manager dashboard exposes provider quota pools via
-`POST http://<dashboard-host>:8001/api/quota/observed` (backed by
-`core/quota_status.py`'s `quota_report()`). AnthropicSubscriptionReader emits
-a separate `fable` scoped pool alongside the existing `default` pool.
-
-Claude Code hands the statusline the `default` pool's own windows for free on
-every render, as the `rate_limits` object on stdin. The observed endpoint
-folds that pushed data into the dashboard's cached `default` pool and returns
-the same report shape `GET /api/quota/providers` returns, so one request both
-feeds and reads: the render never has to pay a second metered upstream call
-for data it already has for free. The `fable` pool is scoped separately and
-is never present in `rate_limits`, so the request still has to happen to read
-it. A dashboard that predates the observed endpoint answers 404/405, in which
-case this module falls back to the older `GET /api/quota/providers` route.
-Missing or malformed `rate_limits` is not an error on either path -- the POST
-carries no `rate_limits` key and the response is unaffected.
-
-This module extracts the `anthropic-sub` (or `anthropic`) provider's `fable`
-pool (utilization percent and seven-day reset timestamp) from that response,
-and renders a compact field e.g. `fable: P% ±Hh` using pace.py's `_project_pace`
-and base.py's `color_high_bad`.
-
-To obey the render-budget invariant (no inline HTTP calls in the render path),
-the render path reads a stale-while-revalidate TTL disk cache and hands
-recomputation to the resident server's worker pool as a "fable-quota" job
-(statusline_lib/server_jobs.py, request_refresh), passing the session's
-`rate_limits` through as the refresh argument so the job can push it.
-Failures are negative-cached to avoid requesting a fresh refresh on every
-render when the endpoint is unreachable.
-
-Host resolution:
-The quota dashboard host comes from `pref("STATUSLINE_FABLE_QUOTA_HOST")`
-(prefs JSON > env var) and nowhere else. There is deliberately NO default:
-this field talks to a machine on the operator's own fleet, and baking one
-fleet's hostname into the source meant every unconfigured machine -- including
-work machines on unrelated networks -- silently issued HTTP requests to a
-stranger's box and rendered that fleet's quota figure. Unset means the field
-is simply off.
-
-If fleet-aware resolution is wanted later, look the dashboard up by ROLE (a
-`quota_src` role via `schoen_fleet`'s `HostRegistry`), never by host name.
-"""
+"""Render cached Anthropic Fable quota; refresh dashboard data on the worker pool."""
 
 import contextlib
-import json
 import os
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime
 
-from .base import app_dir, color_high_bad
+from .base import RESET, YELLOW, app_dir, color_high_bad
 from .pace import _project_pace
 from .prefs import pref, pref_bool
+from .quota_dashboard import dashboard_url as _dashboard_url
+from .quota_dashboard import (
+    fetch_observed_or_providers,
+    is_loopback_host,
+    local_dashboard_url,
+    read_service_state,
+    report_service_unreachable,
+)
 from .quota_history import FABLE_POOL, record_sample
 from .server_jobs import request_refresh
 from .ttlcache import read_raw_cache, write_ttl_cache
 
 _WEEK_SECONDS = 7 * 86400
-# The displayed datum is a seven-day (weekly) quota pool that moves roughly
-# 1% per 100 minutes, so a short poll interval buys no visible freshness.
-# The upstream dashboard endpoint triggers a live, metered Anthropic API call
-# per fetch, so polling faster than its own 60s cache TTL only burns quota
-# for a number that will not have moved. 300s (5 minutes) keeps the field
-# comfortably fresh relative to the weekly window while cutting needless
-# round-the-clock upstream load.
+# A five-minute refresh keeps the seven-day pool useful without excessive polling.
 _QUOTA_TTL_SECONDS = 300
 _QUOTA_FAILURE_TTL_SECONDS = 60
-_DEFAULT_PORT = 8001
-_DEFAULT_SCHEME = "http"
-_ENDPOINT_PATH_PROVIDERS = "/api/quota/providers"
-_ENDPOINT_PATH_OBSERVED = "/api/quota/observed"
+_OUTAGE_REASON = "primary_unreachable"
+_PRIMARY_PROVENANCE = {"source": "primary", "reason": None, "since": None}
+_LOCAL_READ_TIMEOUT = 20.0
+_PRIMARY_READ_TIMEOUT = 10.0
 _PREF_HOST = "STATUSLINE_FABLE_QUOTA_HOST"
 _PREF_ENABLED = "STATUSLINE_FABLE_QUOTA"
 _DISABLED_VALUES = ("0", "off", "false", "no")
@@ -126,38 +80,13 @@ def _dashboard_host():
     Configuration is the only source (see the module docstring): there is no
     default, so an unconfigured machine makes no request at all.
     """
+    if not pref_bool(_PREF_ENABLED, default=True):
+        return None
     override = pref(_PREF_HOST)
     if override is None:
         return None
-    val = override.strip()
-    return val or None
-
-
-def _dashboard_url(host, path=_ENDPOINT_PATH_PROVIDERS):
-    """Build the full URL for `path` from <host[:port]> or URL, or None when
-    `host` carries no usable authority. Defaults to the legacy
-    GET /api/quota/providers path; callers pass _ENDPOINT_PATH_OBSERVED for the
-    push-capable POST route."""
-    h = (host or "").strip()
-    if not h:
-        return None
-    scheme = _DEFAULT_SCHEME
-    if "://" in h:
-        parsed = urllib.parse.urlsplit(h)
-        scheme = parsed.scheme or _DEFAULT_SCHEME
-        netloc = parsed.netloc or parsed.path.split("/")[0]
-        if not netloc:
-            return None
-        if ":" not in netloc:
-            netloc = f"{netloc}:{_DEFAULT_PORT}"
-        return f"{scheme}://{netloc}{path}"
-    # Bare host or host:port - strip any leading/trailing paths if passed
-    host_port = h.split("/")[0].strip()
-    if not host_port:
-        return None
-    if ":" not in host_port:
-        host_port = f"{host_port}:{_DEFAULT_PORT}"
-    return f"{scheme}://{host_port}{path}"
+    host = override.strip()
+    return host if host and host.lower() not in _DISABLED_VALUES else None
 
 
 def _parse_timestamp(ts_val):
@@ -220,118 +149,86 @@ def _extract_entry_metrics(entry):
     return None, None
 
 
-def _extract_fable_metrics(providers_payload):
-    """Extract (used_percent, resets_at_unix) for the Anthropic fable pool from
-    the /api/quota/providers JSON payload. Returns (None, None) if absent or invalid.
-    If the matched window is not weekly, resets_at_unix is returned as None to avoid
-    pacing a non-weekly window against a 7-day budget."""
-    if not isinstance(providers_payload, dict):
-        return None, None
-    providers = providers_payload.get("providers")
+def _extract_fable_reading(payload):
+    """Extract utilization, weekly reset and the matching provider's metadata."""
+    providers = payload.get("providers") if isinstance(payload, dict) else None
     if not isinstance(providers, list):
-        return None, None
+        return None, None, {}
 
+    first_match = {}
     for entry in providers:
-        if not isinstance(entry, dict):
-            continue
-        provider_name = str(entry.get("provider") or "").strip().lower()
-        pool_name = str(entry.get("pool") or "").strip().lower()
-        if pool_name != "fable" or not (
-            provider_name == "anthropic" or provider_name.startswith("anthropic")
+        if (
+            not isinstance(entry, dict)
+            or str(entry.get("pool")).strip().lower() != "fable"
         ):
             continue
+        provider_name = str(entry.get("provider") or "").strip().lower()
+        if not provider_name.startswith("anthropic"):
+            continue
 
+        first_match = first_match or entry
         used_pct, resets_at_unix = _extract_entry_metrics(entry)
         if used_pct is not None:
-            return used_pct, resets_at_unix
+            return used_pct, resets_at_unix, entry
 
-    return None, None
-
-
-def _fetch_quota_payload(url, timeout=2.0):
-    """Perform HTTP GET request to fetch quota providers JSON.
-    Returns parsed dict or None on any error/timeout/non-200 response."""
-    try:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Accept": "application/json",
-                "User-Agent": "agent-statusline/1.0",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status != 200:
-                return None
-            body = resp.read().decode("utf-8")
-            return json.loads(body)
-    except (
-        urllib.error.URLError,
-        urllib.error.HTTPError,
-        TimeoutError,
-        OSError,
-        ValueError,
-        Exception,
-    ):
-        return None
+    return None, None, first_match
 
 
-def _post_quota_observed(url, rate_limits, timeout=2.0):
-    """Perform HTTP POST to /api/quota/observed, pushing the session's
-    rate_limits (the Claude Code stdin object, or falsy when unavailable)
-    alongside reading the current report back in the same response.
-
-    Returns (payload, need_providers_fallback):
-      - success: (parsed dict, False)
-      - endpoint missing on an older dashboard (HTTP 404/405): (None, True),
-        signaling the caller to retry against the legacy
-        GET /api/quota/providers route.
-      - any other failure (timeout, connection refused, malformed body):
-        (None, False) -- retrying against the legacy route would not help
-        when the dashboard itself is unreachable, so the caller negative-caches
-        directly instead of paying a second failed round trip."""
-    body = json.dumps({"rate_limits": rate_limits} if rate_limits else {}).encode(
-        "utf-8"
-    )
-    try:
-        req = urllib.request.Request(
-            url,
-            data=body,
-            method="POST",
-            headers={
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-                "User-Agent": "agent-statusline/1.0",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status != 200:
-                return None, False
-            response_body = resp.read().decode("utf-8")
-            return json.loads(response_body), False
-    except urllib.error.HTTPError as error:
-        return None, error.code in (404, 405)
-    except (
-        urllib.error.URLError,
-        TimeoutError,
-        OSError,
-        ValueError,
-        Exception,
-    ):
-        return None, False
-
-
-def _write_failure_cache():
-    """Negative-cache a failed refresh without erasing the last good value.
-
-    The failure marker only exists to bound refresh requests to one per
-    _QUOTA_FAILURE_TTL_SECONDS; a stale value beats a blank field, so merge
-    failed=True into the existing entry and fall back to a null marker only
-    when no entry exists. write_ttl_cache re-stamps cached_at_unix, so the
-    merged entry restarts the failure TTL."""
+def _write_failure_cache(**provenance):
+    """Negative-cache a failed refresh while keeping the last good reading."""
     existing = read_raw_cache(_quota_cache_path())
     if existing is None:
         existing = {"used_percentage": None, "resets_at_unix": None}
-    write_ttl_cache(_quota_cache_path(), {**existing, "failed": True})
+    write_ttl_cache(_quota_cache_path(), {**existing, **provenance, "failed": True})
+
+
+def _fetch_dashboard_reading(host, rate_limits, now):
+    if is_loopback_host(host):
+        result = fetch_observed_or_providers(
+            host, rate_limits, hop="", read_timeout=_LOCAL_READ_TIMEOUT
+        )
+        return result.payload, {}
+
+    status = read_service_state(now=now)
+    if status.state != "offline":
+        result = fetch_observed_or_providers(
+            host, rate_limits, hop="1", read_timeout=_PRIMARY_READ_TIMEOUT
+        )
+        if result.kind != "connect_error":
+            return result.payload, _PRIMARY_PROVENANCE
+        status = report_service_unreachable(reason=result.reason, now=_now_unix())
+
+    result = fetch_observed_or_providers(
+        local_dashboard_url(),
+        rate_limits,
+        hop="local",
+        read_timeout=_LOCAL_READ_TIMEOUT,
+    )
+    return result.payload, {
+        "source": "local-dashboard",
+        "reason": _OUTAGE_REASON,
+        "since": status.since,
+    }
+
+
+def _get_provenance(payload, row, defaults):
+    if defaults is _PRIMARY_PROVENANCE:
+        return _PRIMARY_PROVENANCE
+    source = row.get("source") or payload.get("source") or defaults.get("source")
+    if source == "primary":
+        return _PRIMARY_PROVENANCE
+    return {
+        "source": source,
+        "reason": row.get("reason") or payload.get("reason") or defaults.get("reason"),
+        "since": next(
+            (
+                since
+                for entry in (row, payload, defaults)
+                if (since := entry.get("since")) is not None
+            ),
+            None,
+        ),
+    }
 
 
 def refresh_fable_quota_cache(rate_limits):
@@ -345,29 +242,23 @@ def refresh_fable_quota_cache(rate_limits):
     the last good value is preserved so the field serves stale data through
     transient dashboard failures."""
     host = _dashboard_host()
-    if host is None or host.strip().lower() in _DISABLED_VALUES:
+    if host is None or _dashboard_url(host) is None:
         return
-    observed_url = _dashboard_url(host, path=_ENDPOINT_PATH_OBSERVED)
-    if observed_url is None:
-        return
-    payload, need_providers_fallback = _post_quota_observed(
-        observed_url, rate_limits, timeout=2.0
-    )
-    if payload is None and need_providers_fallback:
-        providers_url = _dashboard_url(host, path=_ENDPOINT_PATH_PROVIDERS)
-        payload = _fetch_quota_payload(providers_url, timeout=2.0)
+    now = _now_unix()
+    payload, defaults = _fetch_dashboard_reading(host, rate_limits, now)
     if payload is None:
         _write_failure_cache()
         return
-    used_pct, resets_at_unix = _extract_fable_metrics(payload)
+    used_pct, resets_at_unix, row = _extract_fable_reading(payload)
+    provenance = _get_provenance(payload, row, defaults)
     if used_pct is None:
-        _write_failure_cache()
+        _write_failure_cache(
+            **(provenance if provenance["reason"] == _OUTAGE_REASON else {})
+        )
         return
     start = None
     if resets_at_unix is not None:
-        start = record_sample(
-            FABLE_POOL, "dashboard", used_pct, resets_at_unix, _now_unix()
-        )
+        start = record_sample(FABLE_POOL, "dashboard", used_pct, resets_at_unix, now)
     write_ttl_cache(
         _quota_cache_path(),
         {
@@ -375,6 +266,7 @@ def refresh_fable_quota_cache(rate_limits):
             "resets_at_unix": resets_at_unix,
             "effective_start_unix": start,
             "failed": False,
+            **provenance,
         },
     )
 
@@ -394,27 +286,41 @@ def _fable_quota_cached(now_unix, rate_limits=None):
     return None
 
 
+def _local_label(entry, now):
+    outage = entry.get("reason") == _OUTAGE_REASON
+    with contextlib.suppress(ValueError, OSError, OverflowError):
+        since = _parse_timestamp(entry.get("since"))
+        if since is not None and (
+            outage or entry.get("source") not in (None, "", "primary")
+        ):
+            started = datetime.fromtimestamp(since)
+            clock = f"{started.hour % 12 or 12}:{started.minute:02d}"
+            clock += "am" if started.hour < 12 else "pm"
+            if started.date() != datetime.fromtimestamp(now).date():
+                clock = f"{started:%a} {clock}"
+            return f"local since {clock}"
+    return "local" if outage else ""
+
+
 def format_fable_quota(rate_limits=None, show_pace=True):
     """Line-2 field `fable: P% ±Hh` from the Anthropic Fable weekly quota pool.
     `rate_limits` is the Claude Code stdin payload's `rate_limits` object (the
     `default` pool's windows), pushed through to the dashboard so a fetch it
     would make anyway for the `fable` pool also feeds the `default` pool at no
     extra cost. None on harnesses that carry no such field (Kimi, Qwen, and
-    before the first API response). Returns '' when disabled, unreachable, or
-    cold cache."""
-    if not pref_bool(_PREF_ENABLED, default=True):
-        return ""
-    # Unconfigured is off: there is no default host, so there is nothing to ask.
-    # _dashboard_host() folds unset and empty-string to None.
-    host = _dashboard_host()
-    if host is None or host.strip().lower() in _DISABLED_VALUES:
+    before the first API response). Without a quota reading, only a reported
+    local outage renders a label."""
+    if _dashboard_host() is None:
         return ""
     now_unix = _now_unix()
     entry = _fable_quota_cached(now_unix, rate_limits)
     if entry is None:
         return ""
     util = entry.get("used_percentage")
+    local_label = _local_label(entry, now_unix)
     if util is None:
+        if entry.get("reason") == _OUTAGE_REASON:
+            return f"fable: {YELLOW}{local_label}{RESET}"
         return ""
     resets_at_unix = entry.get("resets_at_unix")
     pace_part = (
@@ -427,4 +333,5 @@ def format_fable_quota(rate_limits=None, show_pace=True):
         if show_pace and resets_at_unix
         else ""
     )
-    return f"fable: {color_high_bad(util, 75, 90)}{pace_part}"
+    suffix = f" {YELLOW}({local_label}){RESET}" if local_label else ""
+    return f"fable: {color_high_bad(util, 75, 90)}{pace_part}{suffix}"

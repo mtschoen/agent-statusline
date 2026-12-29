@@ -228,16 +228,18 @@ identity); fields are omitted when their data isn't available:
   (404/405) falls back to the legacy `GET /api/quota/providers` route. Sourced
   via a stale-while-revalidate cache with a 300s (5 minute) TTL, refreshed by
   a job on the server's worker pool so the render never blocks on network
-  calls. The pool is a
-  seven-day window that moves roughly 1% per 100 minutes and the endpoint
-  triggers a live, metered Anthropic API call per fetch, so the TTL is set
-  well above the dashboard's own 60s cache instead of chasing freshness the
-  datum cannot show. Renders empty when the dashboard is
-  unreachable or when disabled via `STATUSLINE_FABLE_QUOTA=off` or
-  `STATUSLINE_FABLE_QUOTA_HOST=off`. It also renders empty on any session whose
-  payload carries no `rate_limits` (enterprise and API-billed accounts, and the
-  Kimi/Qwen shims): the pool is subscription-scoped, so on those sessions the
-  dashboard's figure describes a different account than the one being billed.
+  calls. The configured fleet primary is queried first, unless the shared
+  fleet `service-status.json` says it is offline. A connect failure records
+  a short-lived caller outage in that report and sends the refresh to the
+  local dashboard from `onboard.toml` (default `http://127.0.0.1:8001`).
+  Slow or invalid primary responses keep the last good cached reading.
+  During local polling the statusline shows `(local since <time>)`, including
+  in compact mode, and can show `fable: local` before local quota is available.
+  A successful primary reading clears the label. A configured loopback host
+  is queried directly, and can report its own fallback status. Disable the
+  field with `STATUSLINE_FABLE_QUOTA=off` or `STATUSLINE_FABLE_QUOTA_HOST=off`.
+  Claude Code shows the subscription-scoped field for sessions carrying
+  `rate_limits`; Qwen and Kimi can display the same configured Fable field.
   Antigravity never displays this Anthropic pool.
   **The host has no default and must be configured** --
   `STATUSLINE_FABLE_QUOTA_HOST=<host[:port]>`, port 8001 if omitted. Unset means

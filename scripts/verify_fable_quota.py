@@ -27,11 +27,9 @@ import socketserver
 import sys
 import tempfile
 import threading
-import time
-import types
 from datetime import datetime, timezone
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import statusline_lib.fable_quota as fable_quota
@@ -40,9 +38,8 @@ from statusline_lib import walk_transcript
 from statusline_lib.fable_quota import (
     _dashboard_host,
     _dashboard_url,
-    _extract_fable_metrics,
+    _extract_fable_reading,
     _fable_quota_cached,
-    _fetch_quota_payload,
     _parse_timestamp,
     _quota_cache_path,
     _safe_float,
@@ -51,6 +48,12 @@ from statusline_lib.fable_quota import (
 )
 from statusline_lib.kimi import render_kimi_statusline
 from statusline_lib.pace import _project_pace
+from statusline_lib.quota_dashboard import (
+    DashboardOutcome,
+    read_service_state,
+    report_service_unreachable,
+    service_status_path,
+)
 from statusline_lib.qwen import render_qwen_statusline
 from statusline_lib.render_claude import render_claude_statusline, transcript_path_for
 from statusline_lib.server_jobs import request_refresh, run_refresh
@@ -71,12 +74,16 @@ _PATCHED_ENV_KEYS = (
     "STATUSLINE_PREFS_PATH",
     "STATUSLINE_FABLE_QUOTA",
     "STATUSLINE_FABLE_QUOTA_HOST",
+    "SCHOEN_FLEET_REGISTRY_PATH",
+    "XDG_CONFIG_HOME",
+    "LOCALAPPDATA",
 )
 
 
 class _Fixture:
     def __init__(self):
-        self.home = tempfile.mkdtemp(prefix="fable-quota-test-")
+        self._temporary = tempfile.TemporaryDirectory(prefix="fable-quota-test-")
+        self.home = self._temporary.name
         self.prefs_path = os.path.join(self.home, "prefs.json")
         self._saved_env = {}
         self._saved_fable_now = None
@@ -88,6 +95,11 @@ class _Fixture:
         os.environ["HOME"] = self.home
         os.environ["USERPROFILE"] = self.home
         os.environ["STATUSLINE_PREFS_PATH"] = self.prefs_path
+        os.environ["SCHOEN_FLEET_REGISTRY_PATH"] = os.path.join(
+            self.home, "fleet", "hosts.json"
+        )
+        os.environ["XDG_CONFIG_HOME"] = self.home
+        os.environ["LOCALAPPDATA"] = self.home
         self._saved_fable_now = fable_quota._now_unix
         self._saved_pace_now = pace._now_unix
         fable_quota._now_unix = lambda: NOW
@@ -102,6 +114,7 @@ class _Fixture:
                 os.environ[key] = value
         fable_quota._now_unix = self._saved_fable_now
         pace._now_unix = self._saved_pace_now
+        self._temporary.cleanup()
 
     def set_env(self, **kwargs):
         for key, value in kwargs.items():
@@ -159,6 +172,10 @@ def _check_safe_float(failures):
             failures.append(f"_safe_float({v!r}): expected {exp!r}")
     if fable_quota._extract_window_metric("invalid") is not None:
         failures.append("_extract_window_metric(non-dict) must return None")
+
+
+def _extract_fable_metrics(payload):
+    return _extract_fable_reading(payload)[:2]
 
 
 def _check_dashboard_host_resolution(failures):
@@ -466,7 +483,7 @@ def _check_fable_pace_restarts_after_counter_reset(failures):
     reset_at = NOW + 53.5 * 3600
     readings = iter([80.0, 3.0, 40.0])
 
-    def fake_post(_url, _rate_limits, timeout=2.0):
+    def fake_fetch(_host, _rate_limits, *, hop, read_timeout):
         used = next(readings)
         entry = {
             "provider": "anthropic-sub",
@@ -479,10 +496,10 @@ def _check_fable_pace_restarts_after_counter_reset(failures):
                 }
             ],
         }
-        return {"providers": [entry]}, False
+        return DashboardOutcome("ok", {"providers": [entry]})
 
-    saved_post = fable_quota._post_quota_observed
-    fable_quota._post_quota_observed = fake_post
+    saved_fetch = fable_quota.fetch_observed_or_providers
+    fable_quota.fetch_observed_or_providers = fake_fetch
     try:
         with _Fixture() as fx:
             fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
@@ -510,7 +527,7 @@ def _check_fable_pace_restarts_after_counter_reset(failures):
                     f"reset-aware fable pace should show {expected}: {out!r}"
                 )
     finally:
-        fable_quota._post_quota_observed = saved_post
+        fable_quota.fetch_observed_or_providers = saved_fetch
 
 
 def _check_refresh_with_unusable_host(failures):
@@ -574,77 +591,6 @@ class _TestHttpHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
-
-
-def _check_fetch_and_refresh_with_http_server(failures):
-    with socketserver.TCPServer(("127.0.0.1", 0), _TestHttpHandler) as server:
-        port = server.server_address[1]
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            valid = {
-                "providers": [
-                    {
-                        "provider": "anthropic-sub",
-                        "pool": "fable",
-                        "windows": [
-                            {
-                                "name": "seven_day",
-                                "headroom_fraction": 0.46,
-                                "resets_at": RESET_AT_MIDWEEK_ISO,
-                            }
-                        ],
-                    }
-                ]
-            }
-            _TestHttpHandler.response_code = _HTTP_OK
-            _TestHttpHandler.response_body = json.dumps(valid).encode("utf-8")
-            url = f"http://127.0.0.1:{port}/api/quota/providers"
-            if _fetch_quota_payload(url, timeout=2.0) != valid:
-                failures.append("_fetch_quota_payload success mismatch")
-
-            with _Fixture() as fx:
-                fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=f"127.0.0.1:{port}")
-                refresh_fable_quota_cache(0)
-                if "54%" not in format_fable_quota():
-                    failures.append(
-                        "refresh_fable_quota_cache failed to populate cache"
-                    )
-
-            for code, body in [(204, b""), (500, b"error")]:
-                _TestHttpHandler.response_code = code
-                _TestHttpHandler.response_body = body
-                if _fetch_quota_payload(url, timeout=2.0) is not None:
-                    failures.append(f"{code} response must return None")
-
-            with _Fixture() as fx:
-                fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=f"127.0.0.1:{port}")
-                refresh_fable_quota_cache(0)
-                if format_fable_quota() != "":
-                    failures.append("refresh on HTTP error must leave cache empty")
-                cached = _fable_quota_cached(NOW)
-                if cached is None or not cached.get("failed"):
-                    failures.append("refresh on HTTP error must write failure cache")
-
-            with _Fixture() as fx:
-                fx.set_env(STATUSLINE_FABLE_QUOTA_HOST="off")
-                refresh_fable_quota_cache(0)
-                if format_fable_quota() != "":
-                    failures.append("refresh with disabled host must do nothing")
-
-            _TestHttpHandler.response_code = _HTTP_OK
-            _TestHttpHandler.response_body = b'{"providers": []}'
-            with _Fixture() as fx:
-                fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=f"127.0.0.1:{port}")
-                refresh_fable_quota_cache(0)
-                if format_fable_quota() != "":
-                    failures.append("refresh with no fable pool must not write cache")
-                cached = _fable_quota_cached(NOW)
-                if cached is None or not cached.get("failed"):
-                    failures.append(
-                        "refresh with no fable pool must write failure cache"
-                    )
-        finally:
-            server.shutdown()
 
 
 def _check_failure_preserves_stale_value(failures):
@@ -779,45 +725,6 @@ def _check_observed_push_and_fallback(failures):
             server.shutdown()
 
 
-def _check_observed_post_transport_failures(failures):
-    """The POST helper must treat a returned non-200 response and a transport
-    timeout as direct failures that do not request the legacy GET fallback."""
-    saved_urlopen = fable_quota.urllib.request.urlopen
-    try:
-        response = types.SimpleNamespace(status=204)
-        fable_quota.urllib.request.urlopen = lambda *_arguments, **_keyword_arguments: (
-            contextlib.nullcontext(response)
-        )
-        result = fable_quota._post_quota_observed(
-            "http://dashboard/api/quota/observed", None
-        )
-        if result != (None, False):
-            failures.append(f"observed non-200 response: got {result!r}")
-
-        def raise_timeout(*_arguments, **_keyword_arguments):
-            raise TimeoutError("dashboard request timed out")
-
-        fable_quota.urllib.request.urlopen = raise_timeout
-        result = fable_quota._post_quota_observed(
-            "http://dashboard/api/quota/observed", None
-        )
-        if result != (None, False):
-            failures.append(f"observed transport timeout: got {result!r}")
-    finally:
-        fable_quota.urllib.request.urlopen = saved_urlopen
-
-
-def _check_unreachable_endpoint_handling(failures):
-    start = time.monotonic()
-    if (
-        _fetch_quota_payload("http://127.0.0.1:1/api/quota/providers", timeout=0.5)
-        is not None
-    ):
-        failures.append("unreachable endpoint must return None")
-    if (time.monotonic() - start) > 2.0:
-        failures.append("unreachable endpoint timed out")
-
-
 def _check_swr_cache_mechanics(failures):
     spawned = []
     with _Fixture() as fx:
@@ -869,44 +776,14 @@ def _check_adapter_integrations(failures):
         fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
         fx.write_cache(54.0, resets_at_unix=RESET_AT_MIDWEEK)
 
-        _l1, qwen_l2 = render_qwen_statusline(
-            {"model": "qwen-max", "contextTokens": 1000, "maxContextTokens": 32000},
-            "/cwd",
-            "⠋",
-        )
-        if "fable:" not in qwen_l2 or "54%" not in qwen_l2:
-            failures.append(f"qwen statusline missing fable: {qwen_l2!r}")
+        for output in _adapter_outputs():
+            if "fable:" not in output or "54%" not in output:
+                failures.append(f"statusline missing Fable reading: {output!r}")
 
-        kimi_l = render_kimi_statusline(
-            {"model": "moonshot-v1", "contextTokens": 500, "maxContextTokens": 32000},
-            "/cwd",
-            "⠋",
-        )
-        if "fable:" not in kimi_l or "54%" not in kimi_l:
-            failures.append(f"kimi statusline missing fable: {kimi_l!r}")
-
-        # Claude's own statusline gates fable on the session carrying
-        # subscription rate_limits (see _render_line2); the qwen/kimi
-        # adapters above have no such gate. Called directly against
-        # render_claude_statusline rather than through statusline.py: that
-        # entry point is a thin resident-server client wrapper that renders
-        # nothing itself, and the server reaches this exact function the
-        # same way.
-        claude_payload = {
-            "session_id": "s1",
-            "cwd": "/cwd",
-            "model": {"id": "claude-opus-4-8"},
-            "rate_limits": {
-                "five_hour": {"used_percentage": 12.0, "resets_at": 9_999_999_999},
-            },
-        }
+        claude_payload = _claude_payload()
         walk = walk_transcript(
             transcript_path_for(claude_payload), include_subagents=True
         )
-        output = render_claude_statusline(claude_payload, "/cwd", walk, time.time())
-        if "fable:" not in output or "54%" not in output:
-            failures.append("claude statusline missing fable")
-
         limits = {"seven_day": {"used_percentage": 40.0, "resets_at": RESET_AT_MIDWEEK}}
         with patch.object(fable_quota, "request_refresh") as refresh:
             fx.write_cache(54.0, cached_at_unix=0)
@@ -917,11 +794,297 @@ def _check_adapter_integrations(failures):
                     "rate_limits": limits,
                 }
                 render_claude_statusline(payload, "/cwd", walk, NOW)
-        arguments = [call.args[1] for call in refresh.call_args_list]
+        arguments = [item.args[1] for item in refresh.call_args_list]
         if len(arguments) < 2 or any(argument != limits for argument in arguments):
             failures.append(
                 f"Fable refresh needs the same raw limits for both sessions: {arguments!r}"
             )
+
+
+def _claude_payload():
+    return {
+        "session_id": "s1",
+        "cwd": "/cwd",
+        "model": {"id": "claude-opus-4-8"},
+        "rate_limits": {
+            "five_hour": {"used_percentage": 12.0, "resets_at": 9_999_999_999},
+        },
+    }
+
+
+def _adapter_outputs():
+    _l1, qwen_l2 = render_qwen_statusline(
+        {"model": "qwen-max", "contextTokens": 1000, "maxContextTokens": 32000},
+        "/cwd",
+        "⠋",
+    )
+    kimi_l = render_kimi_statusline(
+        {"model": "moonshot-v1", "contextTokens": 500, "maxContextTokens": 32000},
+        "/cwd",
+        "⠋",
+    )
+    payload = _claude_payload()
+    walk = walk_transcript(transcript_path_for(payload), include_subagents=True)
+    return render_claude_statusline(payload, "/cwd", walk, NOW), qwen_l2, kimi_l
+
+
+_LOCAL_HOST = "http://127.0.0.1:8001"
+_OUTAGE = "primary_unreachable"
+_FABLE_ROW = {"provider": "anthropic-sub", "pool": "fable", "headroom_fraction": 0.46}
+_PRIMARY_REQUEST = call(_TEST_HOST, None, hop="1", read_timeout=10.0)
+_LOCAL_REQUEST = call(_LOCAL_HOST, None, hop="local", read_timeout=20.0)
+
+
+def _check_issue_293_primary_outage(failures):
+    reading = DashboardOutcome(
+        "ok", {"source": "local-dashboard", "providers": [_FABLE_ROW]}
+    )
+    refused = DashboardOutcome("connect_error", reason="connection refused")
+    with (
+        _Fixture() as fx,
+        patch.object(fable_quota, "fetch_observed_or_providers") as fetch,
+    ):
+        fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
+        fetch.side_effect = [refused, reading]
+        refresh_fable_quota_cache(None)
+        status = read_service_state(now=NOW)
+        if (status.state, status.source, status.since) != ("offline", "caller", NOW):
+            failures.append(
+                f"primary connect failure must record caller outage: {status!r}"
+            )
+        if fetch.call_args_list != [_PRIMARY_REQUEST, _LOCAL_REQUEST]:
+            failures.append(
+                f"primary connect failure must fall back: {fetch.call_args_list!r}"
+            )
+        cache = _fable_quota_cached(NOW)
+        assert cache is not None, "outage refresh must publish a cache entry"
+        if (cache["source"], cache["reason"], cache["since"]) != (
+            "local-dashboard",
+            _OUTAGE,
+            NOW,
+        ):
+            failures.append(f"fallback must cache outage provenance: {cache!r}")
+        for output in (*_adapter_outputs(), format_fable_quota(show_pace=False)):
+            if "54%" not in output or "(local since " not in output:
+                failures.append(f"missing local quota badge: {output!r}")
+
+        fetch.reset_mock(side_effect=True)
+        fetch.return_value = reading
+        refresh_fable_quota_cache(None)
+        if fetch.call_args_list != [_LOCAL_REQUEST]:
+            failures.append(f"open breaker must skip primary: {fetch.call_args_list!r}")
+
+        fetch.reset_mock()
+        fable_quota._now_unix = lambda: NOW + 121
+        refresh_fable_quota_cache(None)
+        if fetch.call_args_list != [_PRIMARY_REQUEST]:
+            failures.append(
+                f"expired breaker must retry primary: {fetch.call_args_list!r}"
+            )
+        cache = _fable_quota_cached(NOW)
+        assert cache is not None, "primary recovery must publish a cache entry"
+        if (cache["source"], cache["reason"], cache["since"]) != (
+            "primary",
+            None,
+            None,
+        ):
+            failures.append(
+                f"primary response must normalize its own local provenance: {cache!r}"
+            )
+        for output in _adapter_outputs():
+            if "54%" not in output or "(local" in output:
+                failures.append(
+                    f"successful primary response must clear badge: {output!r}"
+                )
+
+
+def _check_primary_non_connect_failure(failures):
+    cases = (
+        DashboardOutcome("request_error"),
+        DashboardOutcome("ok", {"providers": []}),
+    )
+    for response in cases:
+        with (
+            _Fixture() as fx,
+            patch.object(
+                fable_quota, "fetch_observed_or_providers", return_value=response
+            ) as fetch,
+        ):
+            fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
+            fx.write_cache(54.0)
+            refresh_fable_quota_cache(None)
+            cache = _fable_quota_cached(NOW)
+            assert cache is not None, (
+                "failed primary refresh must publish a cache entry"
+            )
+            if not cache["failed"] or cache["used_percentage"] != 54:
+                failures.append(
+                    f"primary request failure must retain stale quota: {cache!r}"
+                )
+            if fetch.call_args_list != [_PRIMARY_REQUEST] or os.path.exists(
+                service_status_path()
+            ):
+                failures.append(
+                    f"primary request failure must not open breaker or query local: {response!r}"
+                )
+
+
+def _check_both_dashboards_down(failures):
+    failure = DashboardOutcome("connect_error", reason="connection refused")
+    for cached in (None, 54.0):
+        with (
+            _Fixture() as fx,
+            patch.object(
+                fable_quota, "fetch_observed_or_providers", return_value=failure
+            ) as fetch,
+        ):
+            fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
+            if cached is not None:
+                fx.write_cache(cached)
+            refresh_fable_quota_cache(None)
+            entry = _fable_quota_cached(NOW)
+            assert entry is not None, (
+                "failed fallback refresh must publish a cache entry"
+            )
+            if not entry["failed"] or entry["used_percentage"] != cached:
+                failures.append(
+                    f"failed fallback must retain last resort cache: {entry!r}"
+                )
+            if fetch.call_args_list != [_PRIMARY_REQUEST, _LOCAL_REQUEST]:
+                failures.append(
+                    f"failed fallback must try each dashboard once: {fetch.call_args_list!r}"
+                )
+
+
+def _local_report_cases():
+    since = NOW - 86400
+    previous_day = datetime.fromtimestamp(since)
+    return (
+        (
+            "warming local",
+            _TEST_HOST,
+            {"providers": []},
+            "local since ",
+            True,
+            ("local-dashboard", _OUTAGE, NOW),
+        ),
+        (
+            "unknown since",
+            _LOCAL_HOST,
+            {"reason": _OUTAGE, "providers": []},
+            "local",
+            True,
+            (None, _OUTAGE, None),
+        ),
+        ("legacy cold", _LOCAL_HOST, {"providers": []}, "", True, (None, None, None)),
+        (
+            "cold outage without timestamp",
+            _LOCAL_HOST,
+            {"reason": _OUTAGE, "since": "inf", "providers": [_FABLE_ROW]},
+            "(local)",
+            False,
+            (None, _OUTAGE, "inf"),
+        ),
+        (
+            "row precedence",
+            _LOCAL_HOST,
+            {
+                "source": "primary",
+                "reason": _OUTAGE,
+                "since": NOW,
+                "providers": [
+                    {
+                        **_FABLE_ROW,
+                        "source": "local-dashboard",
+                        "reason": "row",
+                        "since": since,
+                    }
+                ],
+            },
+            f"(local since {previous_day:%a} ",
+            False,
+            ("local-dashboard", "row", since),
+        ),
+        (
+            "explicit primary",
+            _TEST_HOST,
+            {
+                "source": "primary",
+                "reason": _OUTAGE,
+                "since": since,
+                "providers": [_FABLE_ROW],
+            },
+            "",
+            False,
+            ("primary", None, None),
+        ),
+    )
+
+
+def _check_local_reports(failures):
+    for label, host, payload, badge, failed, provenance in _local_report_cases():
+        with (
+            _Fixture() as fx,
+            patch.object(
+                fable_quota,
+                "fetch_observed_or_providers",
+                return_value=DashboardOutcome("ok", payload),
+            ) as fetch,
+            patch.object(
+                fable_quota, "read_service_state", wraps=read_service_state
+            ) as status,
+        ):
+            fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=host)
+            if host == _TEST_HOST:
+                report_service_unreachable(now=NOW)
+            refresh_fable_quota_cache(None)
+            cache = _fable_quota_cached(NOW)
+            assert cache is not None, (
+                f"{label}: local refresh must publish a cache entry"
+            )
+            output = format_fable_quota()
+            if (badge and badge not in output) or (not badge and "local" in output):
+                failures.append(f"{label}: wrong fallback badge in {output!r}")
+            actual = tuple(cache.get(key) for key in ("source", "reason", "since"))
+            if actual != provenance or cache["failed"] != failed:
+                failures.append(
+                    f"{label}: wrong cached provenance or failure flag: {cache!r}"
+                )
+            expected_call = (
+                _LOCAL_REQUEST
+                if host == _TEST_HOST
+                else call(host, None, hop="", read_timeout=20.0)
+            )
+            if fetch.call_args_list != [expected_call]:
+                failures.append(
+                    f"{label}: unexpected dashboard request {fetch.call_args_list!r}"
+                )
+            if host == _LOCAL_HOST and (
+                status.called or os.path.exists(service_status_path())
+            ):
+                failures.append(
+                    f"{label}: direct loopback must not report availability"
+                )
+
+
+def _check_disabled_refresh(failures):
+    for settings in (
+        {},
+        {"STATUSLINE_FABLE_QUOTA_HOST": "off"},
+        {
+            "STATUSLINE_FABLE_QUOTA_HOST": _TEST_HOST,
+            "STATUSLINE_FABLE_QUOTA": "off",
+        },
+    ):
+        with (
+            _Fixture() as fx,
+            patch.object(fable_quota, "read_service_state") as status,
+            patch.object(fable_quota, "fetch_observed_or_providers") as fetch,
+        ):
+            fx.set_env(**settings)
+            refresh_fable_quota_cache(None)
+            if fetch.called or status.called or os.path.exists(_quota_cache_path()):
+                failures.append(f"disabled quota must not refresh: {settings!r}")
 
 
 def _check_refresher_dispatch(failures):
@@ -953,13 +1116,15 @@ def main():
     _check_format_fable_quota_cold_with_configured_host(failures)
     _check_refresh_with_unusable_host(failures)
     _check_fable_pace_restarts_after_counter_reset(failures)
-    _check_fetch_and_refresh_with_http_server(failures)
     _check_failure_preserves_stale_value(failures)
     _check_observed_push_and_fallback(failures)
-    _check_observed_post_transport_failures(failures)
-    _check_unreachable_endpoint_handling(failures)
     _check_swr_cache_mechanics(failures)
     _check_adapter_integrations(failures)
+    _check_issue_293_primary_outage(failures)
+    _check_primary_non_connect_failure(failures)
+    _check_both_dashboards_down(failures)
+    _check_local_reports(failures)
+    _check_disabled_refresh(failures)
     _check_refresher_dispatch(failures)
 
     if failures:

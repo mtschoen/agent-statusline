@@ -1,6 +1,6 @@
 ---
 name: statusline
-description: Use when the user wants to change the agent-statusline status line live - hide or show cost figures, switch compact mode, set or derive the burn-rate target, set a daily budget, toggle verbose pace, or turn the progress-beacon ETA on/off - without restarting Claude Code. Triggers include "hide the cost", "make the statusline compact", "pin the target rate", "turn off the beacon ETA", "what statusline settings are set".
+description: Use to change agent-statusline live, no restart - cost show/hide, compact mode, burn-rate target set/derive, daily budget, verbose pace, beacon ETA. Triggers include "hide the cost", "make the statusline compact", "pin the target rate", "turn off the beacon ETA", "what statusline settings are set".
 ---
 
 # Statusline live control

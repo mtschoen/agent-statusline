@@ -1,6 +1,6 @@
 ---
 name: progress-beacon
-description: Use during any non-trivial turn (multi-file edits, multi-step research, planning + implementation, dispatching subagents, or anything you'd ballpark at over 2 minutes wall-clock). Periodically emits a progress-beacon JSON block in the assistant message text so the user's status line can render an ETA. On material drift, surfaces a loud in-line note and continues working - does NOT block the turn for user confirmation. Requires a consumer to render anywhere - the agent-statusline / agent-walker companion tools (see README); without one, beacons are harmless inert text.
+description: Use when a turn is non-trivial (multi-file edits, multi-step research, planning + implementation, dispatching subagents, or anything you'd ballpark at over 2 minutes wall-clock). Emits progress-beacon JSON blocks for a status-line ETA. Requires a consumer (agent-statusline / agent-walker) to render.
 ---
 
 # progress-beacon - agent self-pacing for non-trivial turns
@@ -13,8 +13,7 @@ a calibrated estimate from historical sessions.
 
 Beacons are consumed by the agent-statusline / agent-walker companion tools
 (install pointers in the README). With no consumer installed, emitted
-beacons are inert text - harmless, but the skill has no payoff until a
-consumer is present.
+beacons are harmless inert text.
 
 ## First action requirement (DEFAULT-ON)
 
@@ -81,8 +80,8 @@ for future use.
 ## Lifecycle
 
 Each non-trivial turn is its own self-contained lifecycle: `begin` →
-zero-or-more `report`s → `end`. The next turn opens a fresh lifecycle.
-Don't carry an old `begin` across turn boundaries.
+zero-or-more `report`s → `end`. Don't carry an old `begin` across turn
+boundaries.
 
 - **First substantive action of the turn** → emit `kind: "begin"` with
   your initial estimate. This anchors the ETA for THIS turn. Drift is
@@ -90,21 +89,20 @@ Don't carry an old `begin` across turn boundaries.
 - **Periodically during work** → emit `kind: "report"` beacons. Cadence
   is fuzzy ("every so often"), with a HARD BACKSTOP: never let more than
   ~5 minutes of wall-clock pass without a beacon. If you notice you've
-  been working without emitting a beacon for what feels like a long
-  time, that's the moment to come up for air NOW, not at some later
+  been working a long time without one, emit NOW, not at some later
   "natural" break point.
 - **End of substantive work** → emit `kind: "end"` with final summary.
   Status line clears the figure. The lifecycle is now closed; the NEXT
   non-trivial turn requires a new `begin`. A `report` emitted after an
-  `end` with no intervening `begin` will render as `⏱ no begin` - the
-  status line is telling you to fix the omission, not retroactively
-  reuse the previous turn's anchor.
+  `end` with no intervening `begin` renders as `⏱ no begin`: emit the
+  missing `begin`; the previous turn's anchor is not reused.
 
 ## Surfacing ETA creep loudly
 
 When your own work has clearly blown past its original estimate, flash a
 loud in-line note so the user notices without having to stare at the
-status line.
+status line. This is inform-and-continue: it does NOT block the turn for
+user confirmation.
 
 Compute the trigger explicitly; don't self-assess a vibe. On each beacon,
 let `elapsed` = wall-clock seconds since THIS turn's `begin` and `eta` =
@@ -151,10 +149,8 @@ the user is asked at most once:
 - `hooks/recency-nudge.sh` (`PostToolUse`) - nudges when the transcript
   shows no beacon, or a stale one, past a grace period.
 
-Neither hook is required for the beacon behavior itself: the "First
-action requirement" above comes from this skill body, not from the
-hooks. Treat the hooks as a backstop reminder, not the mechanism that
-makes beacons happen.
+Neither hook is required: the "First action requirement" above comes
+from this skill body. Treat the hooks as a backstop reminder.
 
 ## What this skill does NOT do
 

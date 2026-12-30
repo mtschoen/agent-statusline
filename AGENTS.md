@@ -70,9 +70,10 @@ This project uses **aislop** as a deterministic quality gate for AI-written code
 (narrative comments, swallowed exceptions, `as any`, dead stubs, oversized
 functions, etc.) across TS/JS, Python, Go, Rust, Ruby, PHP, Java, and C#.
 
-CI builds the canonical fork (`https://gitea.fleet.sticktoitive.net/schoen/aislop.git`)
-at the exact commit in `.aislop/fork-commit` outside this checkout; registry
-publishing is retired. Set up the same commit-built scanner locally outside the
+CI runs the verified prebuilt fork archive via
+`schoen/schoen-lab/.gitea/actions/run-aislop@main` against `.aislop/fork-commit`
+and `.aislop/fork-archive-digests`; registry publishing is retired. Set up the
+same commit-built scanner locally outside the
 repo (so aislop does not scan its own source), then link it into `node_modules/`
 so `npm run lint:aislop` and `.claude/settings.json` (`node_modules/.bin/aislop`)
 use the exact same CLI as CI:

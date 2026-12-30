@@ -65,7 +65,7 @@ def main(argv: list[str]) -> int:
     )
     arguments = parser.parse_args(argv[1:])
     try:
-        with open(arguments.report) as handle:
+        with open(arguments.report, encoding="utf-8") as handle:
             report = json.load(handle)
         score = report["score"]
         files = report["summary"]["files"]

@@ -25,6 +25,7 @@ def _load(name: str, rel: str):
 
 run_verify = _load("ci_run_verify", "ci/run-verify.py")
 post_coverage = _load("ci_post_coverage_status", "ci/post-coverage-status.py")
+post_aislop = _load("ci_post_aislop_status", "ci/post-aislop-status.py")
 
 
 def _job_block(text: str, job_id: str) -> str:
@@ -196,6 +197,39 @@ def _check_post_coverage(check) -> None:
         post_coverage._post = orig
 
 
+def _check_post_aislop(check) -> None:
+    posted: list[tuple[str, str, str]] = []
+    orig = post_aislop._post
+    post_aislop._post = lambda ctx, state, desc: posted.append((ctx, state, desc))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            rep = Path(tmp) / "aislop-report.json"
+            payload = {
+                "score": 95,
+                "summary": {"files": 217},
+                "note": "caf\u00e9 \u2713",
+            }
+            rep.write_text(json.dumps(payload, ensure_ascii=False), encoding=UTF8)
+            missing = Path(tmp) / "missing.json"
+            score_desc = "score 95/100 over 217 files"
+            cases = (
+                ("success", rep, "success", ("aislop/score", "success", score_desc)),
+                ("failure", rep, "failure", ("aislop/score", "failure", score_desc)),
+                (
+                    "missing",
+                    missing,
+                    "failure",
+                    ("aislop/score", "error", "aislop report unreadable"),
+                ),
+            )
+            for label, path, state, want in cases:
+                posted.clear()
+                rc = post_aislop.main(["p", "--report", str(path), "--state", state])
+                check(f"post aislop {label}", (rc, posted), (0, [want]))
+    finally:
+        post_aislop._post = orig
+
+
 def _check_workflows(check) -> None:
     ci = (ROOT / ".gitea" / "workflows" / "ci.yml").read_text(encoding=UTF8)
     core = _job_block(ci, "test-core")
@@ -219,6 +253,29 @@ def _check_workflows(check) -> None:
     mac_block = _job_block(nightly, "nightly-macos")
     check("nightly-macos opt-in", "vars.MACOS_CI == 'on'" in mac_block, True)
 
+    aislop_wf = (ROOT / ".gitea" / "workflows" / "aislop.yml").read_text(encoding=UTF8)
+    aislop_on, gate = (
+        aislop_wf.split("jobs:", 1)[0],
+        _job_block(aislop_wf, "quality-gate"),
+    )
+    choices = ("workflow_dispatch:", "ubuntu-latest", "windows-latest", "macos-latest")
+    check("aislop dispatch choices", all(c in aislop_on for c in choices), True)
+    required = (
+        "runs-on: ${{ inputs.runner || 'platform-agnostic-light' }}",
+        "uses: https://gitea.fleet.sticktoitive.net/schoen/schoen-lab/.gitea/actions/run-aislop@main",
+        "require-tools: ruff",
+        "f<20",
+        "if: always() && runner.os != 'Windows'",
+        "python3 ci/post-aislop-status.py",
+        "if: always() && runner.os == 'Windows'",
+        "python ci/post-aislop-status.py",
+    )
+    check("aislop gate contracts", [r for r in required if r not in gate], [])
+    forbidden = ("pnpm", "npx", "git clone", "PNPM_STORE_DIR")
+    check("aislop no source build", [f for f in forbidden if f in gate], [])
+    gate_expr = "steps.scan.outcome == 'success' && steps.sanity.outcome == 'success'"
+    check("aislop gate state", gate.count(gate_expr), 2)
+
 
 def main() -> int:
     failures: list[str] = []
@@ -230,6 +287,7 @@ def main() -> int:
     _check_selection(check)
     _check_execution(check)
     _check_post_coverage(check)
+    _check_post_aislop(check)
     _check_workflows(check)
 
     if failures:

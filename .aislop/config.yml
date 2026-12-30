@@ -1,5 +1,7 @@
 # aislop (AI-slop gate) config.
-# CI builds the fork commit pinned in .aislop/fork-commit (`aislop ci .`).
+# CI runs the verified prebuilt fork archive via
+# schoen/schoen-lab/.gitea/actions/run-aislop@main against .aislop/fork-commit
+# and .aislop/fork-archive-digests.
 # The fork supports per-rule severity overrides (rules: {"<rule>":
 # error|warning|off}) plus exclude/include globs, engine toggles, and
 # ci.failBelow -- but overrides are repo-wide, not per-file, so house

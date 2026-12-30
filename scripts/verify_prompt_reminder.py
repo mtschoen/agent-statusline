@@ -47,6 +47,28 @@ return 0
 }
 """
 
+# Put the match before more output than the old grep pipeline can buffer.
+STUB_VERBOSE_GNU_TIMER = """timeout() {
+if [[ "$1" == --version ]]; then
+    printf '%s\\n' 'timeout (GNU coreutils) 9.4'
+    printf '%0262144d\\n' 0
+else
+    shift
+    "$@"
+fi
+}
+"""
+
+STUB_FAILING_GNU_TIMER = """timeout() {
+if [[ "$1" == --version ]]; then
+    printf '%s\\n' 'timeout (GNU coreutils) error'
+    return 1
+fi
+shift
+"$@"
+}
+"""
+
 
 def run_hook(payload, bash, path_dir, payload_dir, extra_environment=None):
     """Run the hook with *payload* as stdin JSON.
@@ -89,26 +111,12 @@ def write_executable(directory, name, content):
     os.chmod(path, 0o755)
 
 
-def check_walker_lookup(bash, path_dir, payload_dir):
-    """Drive the hook against a stub agent-walker; return failure strings."""
-    stub_dir = os.path.join(payload_dir, "stub-bin")
-    os.makedirs(stub_dir)
-    write_executable(stub_dir, "agent-walker", STUB_WALKER)
-    timer_env = os.path.join(payload_dir, "incompatible-timer-env")
+def walker_lookup_cases(payload_dir):
     write_executable(payload_dir, "incompatible-timer-env", STUB_INCOMPATIBLE_TIMER)
-    stub_path = os.pathsep.join([stub_dir, path_dir])
-    # Probe with the same Bash and PATH as the hook, including on Git Bash.
-    timer_probe = run_captured(
-        [
-            bash,
-            "-c",
-            "set -o pipefail; timeout --version 2>/dev/null | grep -q 'GNU coreutils'",
-        ],
-        timeout=60,
-        env={**os.environ, "PATH": stub_path},
-    )
+    write_executable(payload_dir, "verbose-gnu-timer-env", STUB_VERBOSE_GNU_TIMER)
+    write_executable(payload_dir, "failing-gnu-timer-env", STUB_FAILING_GNU_TIMER)
     owner_prompt = {"session_id": SESSION_ID, "prompt": "why is the build red"}
-    cases = [
+    return [
         ("fast live beacon suppresses", owner_prompt, "0", False, True, None),
         (
             "slow lookup degrades to reminder",
@@ -132,12 +140,54 @@ def check_walker_lookup(bash, path_dir, payload_dir):
             "0",
             True,
             False,
-            timer_env,
+            os.path.join(payload_dir, "incompatible-timer-env"),
+        ),
+        (
+            "verbose GNU timer still allows lookup (issue 297)",
+            owner_prompt,
+            "0",
+            False,
+            True,
+            os.path.join(payload_dir, "verbose-gnu-timer-env"),
+        ),
+        (
+            "failing GNU timer skips lookup and reminds",
+            owner_prompt,
+            "0",
+            True,
+            False,
+            os.path.join(payload_dir, "failing-gnu-timer-env"),
         ),
     ]
+
+
+def check_walker_lookup(bash, path_dir, payload_dir):
+    """Drive the hook against a stub agent-walker; return failure strings."""
+    stub_dir = os.path.join(payload_dir, "stub-bin")
+    os.makedirs(stub_dir)
+    write_executable(stub_dir, "agent-walker", STUB_WALKER)
+    stub_path = os.pathsep.join([stub_dir, path_dir])
+    # Probe with the same Bash and PATH as the hook, including on Git Bash.
+    timer_probe = run_captured(
+        [
+            bash,
+            "-c",
+            'set -o pipefail; timeout_version="$(timeout --version 2>/dev/null)"'
+            " && [[ \"$timeout_version\" == *'GNU coreutils'* ]]",
+        ],
+        timeout=60,
+        env={**os.environ, "PATH": stub_path},
+    )
     failures = []
-    for name, payload, delay, expect_reminder, expect_lookup, timer_env in cases:
-        if expect_lookup and timer_probe.returncode != 0:
+    for (
+        name,
+        payload,
+        delay,
+        expect_reminder,
+        expect_lookup,
+        timer_env,
+    ) in walker_lookup_cases(payload_dir):
+        if expect_lookup and timer_env is None and timer_probe.returncode != 0:
             print(f"SKIP: {name} (GNU timeout not available)")
             continue
         log_path = os.path.join(payload_dir, "walker-calls.log")

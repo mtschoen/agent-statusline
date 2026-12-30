@@ -35,7 +35,7 @@ fi
 # mean "no beacon known", which reminds. Check the version text: Windows'
 # timeout.exe can exit zero while rejecting GNU options.
 walker_out=""
-if timeout --version 2>/dev/null | grep -q 'GNU coreutils'; then
+if timeout_version="$(timeout --version 2>/dev/null)" && [[ "$timeout_version" == *'GNU coreutils'* ]]; then
     walker_out="$(timeout 2 agent-walker beacons-latest --session-id "$session_id" 2>/dev/null)" || walker_out=""
 fi
 beacon_kind=""

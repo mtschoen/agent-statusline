@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
 # The scripts directory and repository root.
@@ -200,12 +201,103 @@ def count_server_processes(context, psutil_module, server_entry_point, repo):
     return len(pids)
 
 
-def count_repository_python_processes(psutil_module, repo):
-    """Every live Python interpreter whose command line names this checkout."""
-    lines = command_lines(psutil_module)
-    if lines is None:
-        return 0
-    return sum(1 for _pid, line in lines if names_this_repository(line, repo))
+ProcessRecord = namedtuple("ProcessRecord", ("pid", "ppid", "cmdline", "environ"))
+ProcessSnapshot = namedtuple("ProcessSnapshot", ("processes", "ppids"))
+
+
+def _read_process_environ(process, info, psutil_error):
+    if "environ" in info:
+        return info["environ"]
+    reader = getattr(process, "environ", None)
+    if not callable(reader):
+        return None
+    try:
+        return reader()
+    except (OSError, psutil_error):
+        return None
+
+
+def snapshot_python_processes(psutil_module):
+    """Snapshot live Python processes and the full pid->ppid map, or None."""
+    if psutil_module is None:
+        return None
+    psutil_error = getattr(psutil_module, "Error", OSError)
+    processes, ppids = [], {}
+    try:
+        for process in psutil_module.process_iter(
+            ["pid", "ppid", "name", "cmdline"], ad_value=None
+        ):
+            info = process.info
+            pid, ppid = info.get("pid"), info.get("ppid")
+            if isinstance(pid, int):
+                ppids[pid] = ppid
+            if (
+                not os.path.basename(info.get("name") or "")
+                .lower()
+                .startswith("python")
+            ):
+                continue
+            cmdline = " ".join(info.get("cmdline") or [])
+            environ = _read_process_environ(process, info, psutil_error)
+            processes.append(ProcessRecord(pid, ppid, cmdline, environ))
+    except (OSError, psutil_error):
+        pass
+    return ProcessSnapshot(processes, ppids)
+
+
+def burst_ownership_reason(record, ppids, *, owner_pid, state_directory):
+    """Return why `record` belongs to this concurrency scenario, or None."""
+    if record.pid == owner_pid:
+        return None
+    seen, cursor = {record.pid}, record.ppid
+    while isinstance(cursor, int) and cursor > 0 and cursor not in seen:
+        if cursor == owner_pid:
+            return "descendant of test process"
+        seen.add(cursor)
+        cursor = ppids.get(cursor)
+    if state_directory and isinstance(record.environ, dict):
+        candidate = record.environ.get("CLAUDE_STATE_DIR")
+        if isinstance(candidate, str) and candidate:
+            expected = os.path.normcase(os.path.normpath(state_directory))
+            if os.path.normcase(os.path.normpath(candidate)) == expected:
+                return "matches scenario CLAUDE_STATE_DIR"
+    return None
+
+
+def find_burst_survivors(before, after, *, owner_pid, state_directory):
+    """Return (ProcessRecord, reason) pairs for new scenario-owned survivors."""
+    if before is None or after is None:
+        return []
+    before_owned = {
+        rec.pid
+        for rec in before.processes
+        if burst_ownership_reason(
+            rec, before.ppids, owner_pid=owner_pid, state_directory=state_directory
+        )
+        is not None
+    }
+    survivors = []
+    for rec in after.processes:
+        if rec.pid in before_owned:
+            continue
+        reason = burst_ownership_reason(
+            rec, after.ppids, owner_pid=owner_pid, state_directory=state_directory
+        )
+        if reason is not None:
+            survivors.append((rec, reason))
+    return survivors
+
+
+def format_burst_survivors(survivors):
+    """Format survivor diagnostics with PID, PPID, ownership reason, and cmdline."""
+    details = "; ".join(
+        f"pid={rec.pid} ppid={rec.ppid} burst_owned=True ({reason}) cmdline={rec.cmdline!r}"
+        for rec, reason in survivors
+    )
+    return (
+        f"{len(survivors)} python processes outlived the burst;"
+        f" the render path must leave nothing behind: {details}"
+    )
 
 
 def run_clients_in_parallel(context, count, cwd_count, client_kind):

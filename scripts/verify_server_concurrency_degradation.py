@@ -39,30 +39,38 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import verify_server_concurrency as suite
+from _server_concurrency_helpers import ProcessSnapshot, find_burst_survivors
 
 # A pid the stand-in reports for its second server. Negative, so it can never
 # collide with this process's own pid and can never name anything real.
 _SECOND_SERVER_PID = -1
+_UNSET = object()
+
+
+class _FakePsutilError(Exception):
+    """Stand-in for psutil.Error (e.g. AccessDenied / NoSuchProcess)."""
+
+
+def _fake_process(pid, arguments, *, ppid=0, name="python.exe", environ=_UNSET):
+    """Build one fake psutil.Process entry."""
+    info = {"pid": pid, "ppid": ppid, "name": name, "cmdline": list(arguments)}
+    if isinstance(environ, BaseException):
+        return types.SimpleNamespace(info=info, environ=Mock(side_effect=environ))
+    if callable(environ):
+        return types.SimpleNamespace(info=info, environ=environ)
+    if environ is not _UNSET:
+        info["environ"] = environ
+    return types.SimpleNamespace(info=info)
 
 
 class _FakePsutil:
-    """The two psutil entry points the counters use, over a fixed list of
-    (pid, argument list) pairs.
+    """Stand-in psutil over (pid, cmdline) pairs or _fake_process entries."""
 
-    The argument list is a list of strings, the shape real psutil reports and
-    the shape the counters join; a bare string would join character by
-    character and silently match nothing. Every process in the list is
-    reported alive, which is what a list psutil just enumerated means. No
-    process is started, inspected or waited on, so both counters are a pure
-    function of this list.
-    """
+    Error = _FakePsutilError
 
     def __init__(self, processes):
         self.processes = [
-            types.SimpleNamespace(
-                info={"pid": pid, "name": "python.exe", "cmdline": list(arguments)}
-            )
-            for pid, arguments in processes
+            p if hasattr(p, "info") else _fake_process(p[0], p[1]) for p in processes
         ]
 
     def process_iter(self, attributes, ad_value=None):
@@ -94,13 +102,17 @@ class _StateOnlyContext:
 
 
 def _second_server_stand_in():
-    """A psutil stand-in showing this process plus one second server started
-    out of this checkout, which is exactly the shape the incident produced."""
+    """A psutil stand-in showing this process plus one scenario-owned second
+    server started out of this checkout."""
     entry_point = os.path.join(suite._REPO, suite._SERVER_ENTRY_POINT)
     return _FakePsutil(
         [
             (os.getpid(), [sys.executable, os.path.abspath(__file__)]),
-            (_SECOND_SERVER_PID, [sys.executable, entry_point]),
+            _fake_process(
+                _SECOND_SERVER_PID,
+                [sys.executable, entry_point],
+                ppid=os.getpid(),
+            ),
         ]
     )
 
@@ -118,11 +130,16 @@ def check_the_absent_arm_reports_a_skip(failures):
     """Without psutil both counters are blind, so the run has to name the two
     assertions it did not really make."""
     with _psutil_as(None):
-        orphans = suite._count_repository_python_processes()
+        snapshot = suite._snapshot_python_processes()
+        survivors = find_burst_survivors(
+            snapshot, snapshot, owner_pid=os.getpid(), state_directory=suite._STATE_DIR
+        )
         servers = suite._count_server_processes(_StateOnlyContext())
         lines, code = _reported([])
-    if orphans != 0:
-        failures.append(f"the orphan counter saw {orphans} without psutil, expected 0")
+    if snapshot is not None or survivors:
+        failures.append(
+            f"without psutil snapshot must be None with no survivors, got {snapshot!r}"
+        )
     if servers != 1:
         failures.append(
             f"the server counter saw {servers} without psutil; with no process"
@@ -137,14 +154,22 @@ def check_the_absent_arm_reports_a_skip(failures):
 
 
 def check_the_present_arm_counts_a_second_server(failures):
-    """With psutil the counters have to see the thing the incident produced:
-    a second server out of this checkout, and the interpreters running it."""
+    """With psutil the counters have to see a second server and the survivor."""
     with _psutil_as(_second_server_stand_in()):
-        orphans = suite._count_repository_python_processes()
+        snapshot = suite._snapshot_python_processes()
+        survivors = find_burst_survivors(
+            ProcessSnapshot([], {}),
+            snapshot,
+            owner_pid=os.getpid(),
+            state_directory=suite._STATE_DIR,
+        )
         servers = suite._count_server_processes(_StateOnlyContext())
         lines, code = _reported([])
-    if orphans != 2:
-        failures.append(f"the orphan counter saw {orphans} interpreters, expected 2")
+    survivor_pids = [record.pid for record, _reason in survivors]
+    if survivor_pids != [_SECOND_SERVER_PID]:
+        failures.append(
+            f"the survivor detector saw {survivor_pids}, expected [{_SECOND_SERVER_PID}]"
+        )
     if servers != 2:
         failures.append(
             f"the server counter saw {servers} servers, expected 2;"
@@ -268,12 +293,134 @@ def check_the_probe_cannot_supply_burst_telemetry(failures):
         )
 
 
+def _simulate_orphan_check(before_procs, after_procs):
+    """Run check_no_orphan_processes_remain in-process against two fake snapshots."""
+    pool = Mock()
+    pool.worker_count.return_value = 0
+    context = types.SimpleNamespace(pool=pool, state_directory=suite._STATE_DIR)
+
+    @contextlib.contextmanager
+    def running_server(failures):
+        del failures
+        yield context
+
+    psutil_seq = iter([_FakePsutil(before_procs), _FakePsutil(after_procs)])
+    failures = []
+    with (
+        patch.multiple(
+            suite, _running_server=running_server, _run_clients_in_parallel=Mock()
+        ),
+        patch.object(suite, "_psutil", side_effect=lambda: next(psutil_seq)),
+    ):
+        suite.check_no_orphan_processes_remain(failures)
+    return failures
+
+
+def _repo_proc(pid, script, ppid=1, environ=None):
+    cmd = [sys.executable, os.path.join(suite._REPO, *script.split("/"))]
+    return _fake_process(pid, cmd, ppid=ppid, environ=environ)
+
+
+def _assert_single_failure(failures, label, results, required, forbidden=()):
+    if len(results) != 1:
+        failures.append(f"{label}: expected 1 failure, got {results}")
+        return
+    msg = results[0]
+    failures.extend(
+        f"{label}: missing {t!r} in {msg}" for t in required if t not in msg
+    )
+    failures.extend(
+        f"{label}: unexpected {t!r} in {msg}" for t in forbidden if t in msg
+    )
+
+
+def check_unrelated_and_mixed_orphan_snapshots(failures):
+    """Unrelated same-checkout Python processes must pass; a count-neutral swap
+    with a real survivor must report only the scenario-owned survivor PID."""
+    owner = os.getpid()
+    me = _fake_process(owner, [sys.executable, __file__], ppid=1)
+    other = {"CLAUDE_STATE_DIR": os.path.join(suite._STATE_DIR, "other-session")}
+    unrelated = _simulate_orphan_check(
+        [me],
+        [
+            me,
+            _repo_proc(90001, "scripts/verify_render_claude.py", 1, other),
+            _repo_proc(90002, "statusline_client.py", 88888, other),
+            _repo_proc(90003, "scripts/verify_badge.py", 88888, _FakePsutilError()),
+        ],
+    )
+    if unrelated:
+        failures.append(f"unrelated same-checkout processes failed: {unrelated}")
+
+    mixed = _simulate_orphan_check(
+        [me, _repo_proc(93001, "scripts/verify_badge.py", 1, None)],
+        [
+            me,
+            _repo_proc(93002, "scripts/verify_render_claude.py", 1, OSError("EACCES")),
+            _repo_proc(93003, "statusline_client.py", owner, None),
+        ],
+    )
+    _assert_single_failure(
+        failures,
+        "mixed",
+        mixed,
+        ("1 python processes outlived the burst", "pid=93003", "burst_owned=True"),
+        forbidden=("93001", "93002"),
+    )
+
+
+def check_scenario_owned_orphan_survivors(failures):
+    """Direct child, multi-hop descendant, and reparented CLAUDE_STATE_DIR
+    survivors must fail with pid, ppid, burst_owned=True, and cmdline."""
+    owner = os.getpid()
+    me = _fake_process(owner, [sys.executable, __file__], ppid=1)
+    srv = suite._SERVER_ENTRY_POINT
+    descendants = _simulate_orphan_check(
+        [me],
+        [
+            me,
+            _repo_proc(91001, "statusline_client.py", owner, None),
+            _fake_process(91002, ["/bin/sh", "-c", "python"], ppid=owner, name="sh"),
+            _repo_proc(91003, srv, 91002, None),
+        ],
+    )
+    _assert_single_failure(
+        failures,
+        "descendant",
+        descendants,
+        (
+            "2 python processes outlived the burst",
+            f"pid=91001 ppid={owner} burst_owned=True",
+            "pid=91003 ppid=91002 burst_owned=True",
+            "cmdline=",
+        ),
+    )
+    non_norm = os.path.join(suite._STATE_DIR, ".")
+    reparented = _simulate_orphan_check(
+        [me],
+        [me, _repo_proc(92001, srv, 1, lambda: {"CLAUDE_STATE_DIR": non_norm})],
+    )
+    _assert_single_failure(
+        failures,
+        "reparented",
+        reparented,
+        (
+            "1 python processes outlived the burst",
+            "pid=92001 ppid=1 burst_owned=True",
+            "CLAUDE_STATE_DIR",
+            "cmdline=",
+        ),
+    )
+
+
 def check(failures):
     check_the_absent_arm_reports_a_skip(failures)
     check_the_present_arm_counts_a_second_server(failures)
     check_a_failure_is_reported_whichever_arm_is_live(failures)
     check_burst_contention_requires_a_healthy_server(failures)
     check_the_probe_cannot_supply_burst_telemetry(failures)
+    check_unrelated_and_mixed_orphan_snapshots(failures)
+    check_scenario_owned_orphan_survivors(failures)
 
 
 def main():

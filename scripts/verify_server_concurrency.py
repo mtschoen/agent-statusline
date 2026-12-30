@@ -39,12 +39,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from _compat import zip_strict
 from _server_concurrency_helpers import (
-    count_repository_python_processes,
     count_server_processes,
     expected_fallbacks,
+    find_burst_survivors,
+    format_burst_survivors,
     payload,
     run_clients_in_parallel,
     running_server,
+    snapshot_python_processes,
     start_client_under_parent,
     wedged,
 )
@@ -123,10 +125,9 @@ def _count_server_processes(context):
     return count_server_processes(context, _psutil(), _SERVER_ENTRY_POINT, _REPO)
 
 
-def _count_repository_python_processes():
-    """Every live Python interpreter whose command line names this checkout,
-    or 0 when psutil is absent."""
-    return count_repository_python_processes(_psutil(), _REPO)
+def _snapshot_python_processes():
+    """Live Python processes plus the full pid->ppid map, or None without psutil."""
+    return snapshot_python_processes(_psutil())
 
 
 def _running_server(failures, runner=None):
@@ -321,19 +322,22 @@ def check_a_blocked_refresher_never_blocks_a_reply(failures):
 
 
 def check_no_orphan_processes_remain(failures):
-    """The design that failed spawned a process per stale cache read. Count
-    Python processes whose command line names this repository before and
-    after the burst; the delta must be zero once the server has exited.
-    Also assert that the worker pool has no surviving worker threads."""
-    before = _count_repository_python_processes()
+    """The design that failed spawned a process per stale cache read.
+    Snapshot Python processes before and after the burst and fail if any
+    new scenario-owned process outlives server shutdown. Also assert that
+    the worker pool has no surviving worker threads."""
+    before = _snapshot_python_processes()
     with _running_server(failures) as context:
         _run_clients_in_parallel(context, _RENDER_COUNT, _CWD_COUNT)
-    after = _count_repository_python_processes()
-    if after > before:
-        failures.append(
-            f"{after - before} python processes outlived the burst;"
-            " the render path must leave nothing behind"
-        )
+    after = _snapshot_python_processes()
+    survivors = find_burst_survivors(
+        before,
+        after,
+        owner_pid=os.getpid(),
+        state_directory=context.state_directory,
+    )
+    if survivors:
+        failures.append(format_burst_survivors(survivors))
     workers = context.pool.worker_count()
     if workers != 0:
         failures.append(

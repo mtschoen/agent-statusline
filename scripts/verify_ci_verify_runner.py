@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 UTF8 = "utf-8"
@@ -163,71 +164,73 @@ def _check_execution(check) -> None:
 
 def _check_post_coverage(check) -> None:
     posted: list[tuple[str, str]] = []
-    orig = post_coverage._post
-    post_coverage._post = lambda state, desc: posted.append((state, desc))
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            cov = Path(tmp) / "coverage.json"
-            cov.write_text(
-                json.dumps({"totals": {"percent_covered": 100.0}}), encoding=UTF8
-            )
-            missing = Path(tmp) / "missing.json"
-            cases = (
-                (
-                    "with os",
-                    ["--coverage-json", str(cov), "--runner-os", "Windows"],
-                    ("success", "100.0% line coverage (Windows)"),
-                ),
-                (
-                    "without os",
-                    ["--coverage-json", str(cov)],
-                    ("success", "100.0% line coverage"),
-                ),
-                (
-                    "missing",
-                    ["--coverage-json", str(missing), "--runner-os", "macOS"],
-                    ("error", "coverage measurement failed (macOS)"),
-                ),
-            )
-            for label, argv, want in cases:
-                posted.clear()
-                rc = post_coverage.main(["p", *argv])
-                check(f"post {label}", (rc, posted), (0, [want]))
-    finally:
-        post_coverage._post = orig
+    with (
+        patch.object(
+            post_coverage, "_post", lambda state, desc: posted.append((state, desc))
+        ),
+        tempfile.TemporaryDirectory() as tmp,
+    ):
+        cov = Path(tmp) / "coverage.json"
+        cov.write_text(
+            json.dumps({"totals": {"percent_covered": 100.0}}), encoding=UTF8
+        )
+        missing = Path(tmp) / "missing.json"
+        cases = (
+            (
+                "with os",
+                ["--coverage-json", str(cov), "--runner-os", "Windows"],
+                ("success", "100.0% line coverage (Windows)"),
+            ),
+            (
+                "without os",
+                ["--coverage-json", str(cov)],
+                ("success", "100.0% line coverage"),
+            ),
+            (
+                "missing",
+                ["--coverage-json", str(missing), "--runner-os", "macOS"],
+                ("error", "coverage measurement failed (macOS)"),
+            ),
+        )
+        for label, argv, want in cases:
+            posted.clear()
+            rc = post_coverage.main(["p", *argv])
+            check(f"post {label}", (rc, posted), (0, [want]))
 
 
 def _check_post_aislop(check) -> None:
     posted: list[tuple[str, str, str]] = []
-    orig = post_aislop._post
-    post_aislop._post = lambda ctx, state, desc: posted.append((ctx, state, desc))
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            rep = Path(tmp) / "aislop-report.json"
-            payload = {
-                "score": 95,
-                "summary": {"files": 217},
-                "note": "caf\u00e9 \u2713",
-            }
-            rep.write_text(json.dumps(payload, ensure_ascii=False), encoding=UTF8)
-            missing = Path(tmp) / "missing.json"
-            score_desc = "score 95/100 over 217 files"
-            cases = (
-                ("success", rep, "success", ("aislop/score", "success", score_desc)),
-                ("failure", rep, "failure", ("aislop/score", "failure", score_desc)),
-                (
-                    "missing",
-                    missing,
-                    "failure",
-                    ("aislop/score", "error", "aislop report unreadable"),
-                ),
-            )
-            for label, path, state, want in cases:
-                posted.clear()
-                rc = post_aislop.main(["p", "--report", str(path), "--state", state])
-                check(f"post aislop {label}", (rc, posted), (0, [want]))
-    finally:
-        post_aislop._post = orig
+    with (
+        patch.object(
+            post_aislop,
+            "_post",
+            lambda ctx, state, desc: posted.append((ctx, state, desc)),
+        ),
+        tempfile.TemporaryDirectory() as tmp,
+    ):
+        rep = Path(tmp) / "aislop-report.json"
+        payload = {
+            "score": 95,
+            "summary": {"files": 217},
+            "note": "caf\u00e9 \u2713",
+        }
+        rep.write_text(json.dumps(payload, ensure_ascii=False), encoding=UTF8)
+        missing = Path(tmp) / "missing.json"
+        score_desc = "score 95/100 over 217 files"
+        cases = (
+            ("success", rep, "success", ("aislop/score", "success", score_desc)),
+            ("failure", rep, "failure", ("aislop/score", "failure", score_desc)),
+            (
+                "missing",
+                missing,
+                "failure",
+                ("aislop/score", "error", "aislop report unreadable"),
+            ),
+        )
+        for label, path, state, want in cases:
+            posted.clear()
+            rc = post_aislop.main(["p", "--report", str(path), "--state", state])
+            check(f"post aislop {label}", (rc, posted), (0, [want]))
 
 
 def _check_workflows(check) -> None:

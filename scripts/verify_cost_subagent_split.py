@@ -126,6 +126,46 @@ def _check_total_is_not_summed(failures):
         failures.append(f"subagent share must not be added to the total: {out!r}")
 
 
+def _share_figure(rendered):
+    """The dollar figure inside `($N.NN~ sub)`, with color codes stripped."""
+    plain = rendered.replace("\x1b", "")
+    start = plain.index("($") + 2
+    end = start
+    while plain[end].isdigit() or plain[end] == ".":
+        end += 1
+    return float(plain[start:end])
+
+
+def _check_share_never_exceeds_total(failures):
+    """A share cannot be larger than its whole. When our formula over-prices
+    the session (a stale price row), the share is our formula's subagent
+    FRACTION applied to the harness total, not the raw over-priced dollars.
+    Figures are a real session from 2026-12-31: harness $68.23, our formula
+    $100.60 in total and $89.23 for subagents, rendered `$68.23 ($89.23~ sub)`
+    by a checkout whose Opus 5.6 and Sonnet 5.6 rows were out of date."""
+    out = format_cost_with_subagents(68.23, 100.60, 89.23)
+    if "$89.23" in out:
+        failures.append(f"share larger than the session total rendered: {out!r}")
+    expected = 68.23 * 89.23 / 100.60
+    if abs(_share_figure(out) - expected) > 0.006:
+        failures.append(
+            f"over-priced share should scale to ${expected:.2f}, got {out!r}"
+        )
+    if (_COST_DRIFT_OVER_MAJOR_COLOR + "~") not in out:
+        failures.append("a scaled share must keep the way-off over-estimate marker")
+
+    # Incoherent inputs (a payload-supplied subagent figure above every total)
+    # still cannot exceed the whole.
+    capped = format_cost_with_subagents(5.0, 0.0, 10.0)
+    if _share_figure(capped) > 5.0:
+        failures.append(f"share must be capped at the session total: {capped!r}")
+
+    # An estimate at or under the harness total is shown as computed.
+    tracking = format_cost_with_subagents(49.30, 48.32, 36.39)
+    if "($36.39" not in tracking:
+        failures.append("an in-range share must render unscaled")
+
+
 def _check_magnitude_bands(failures):
     """The total and the subagent share each wear magnitude bands. With
     subagents the total's bands (green <$35, yellow <$70) are higher than and
@@ -176,7 +216,7 @@ def _check_drift_markers(failures):
     if "$0.00" in no_total:
         failures.append("no-total case should not render a zero session total")
 
-    green = format_cost_with_subagents(5.0, 5.0, 10.0)  # no drift -> grey '~'
+    green = format_cost_with_subagents(50.0, 50.0, 10.0)  # no drift -> grey '~'
     if (_SUBAGENT_COST_COLOR + "~") not in green:
         failures.append("no-drift '~' should be the neutral grey marker")
     if any(c in green for c in _DRIFT_COLORS):
@@ -185,32 +225,32 @@ def _check_drift_markers(failures):
     mod = _COST_DRIFT_THRESHOLD + 0.10  # moderate (between flag and major)
     big = _COST_DRIFT_MAJOR_THRESHOLD + 0.10  # way off
 
-    over_mod = format_cost_with_subagents(5.0, 5.0 * (1 + mod), 10.0)
+    over_mod = format_cost_with_subagents(50.0, 50.0 * (1 + mod), 10.0)
     if (_COST_DRIFT_OVER_COLOR + "~") not in over_mod:
         failures.append("moderate over-estimate should tint '~' cyan")
-    if (GREEN + "($10.00") not in over_mod:
+    if (GREEN + "($") not in over_mod:
         failures.append("drift must not change the subagent magnitude color")
     if "↑" in over_mod or "↓" in over_mod:
         failures.append("drift indicator is the '~' color now, not an arrow")
 
-    over_big = format_cost_with_subagents(5.0, 5.0 * (1 + big), 10.0)
+    over_big = format_cost_with_subagents(50.0, 50.0 * (1 + big), 10.0)
     if (_COST_DRIFT_OVER_MAJOR_COLOR + "~") not in over_big:
         failures.append("way-off over-estimate should tint '~' bright pink")
     if _COST_DRIFT_OVER_COLOR in over_big:
         failures.append("way-off over should escalate past cyan")
 
-    under_mod = format_cost_with_subagents(5.0, 5.0 * (1 - mod), 10.0)
+    under_mod = format_cost_with_subagents(50.0, 50.0 * (1 - mod), 10.0)
     if (_COST_DRIFT_UNDER_COLOR + "~") not in under_mod:
         failures.append("moderate under-estimate should tint '~' orange")
 
-    under_big = format_cost_with_subagents(5.0, 5.0 * (1 - big), 10.0)
+    under_big = format_cost_with_subagents(50.0, 50.0 * (1 - big), 10.0)
     if (_COST_DRIFT_UNDER_MAJOR_COLOR + "~") not in under_big:
         failures.append("way-off under-estimate should tint '~' deep red")
     if _COST_DRIFT_UNDER_COLOR in under_big:
         failures.append("way-off under should escalate past orange")
 
     edge = format_cost_with_subagents(
-        5.0, 5.0 * (1 + (_COST_DRIFT_THRESHOLD - 0.01)), 10.0
+        50.0, 50.0 * (1 + (_COST_DRIFT_THRESHOLD - 0.01)), 10.0
     )
     if any(c in edge for c in _DRIFT_COLORS):
         failures.append("drift within threshold should not tint the marker")
@@ -220,6 +260,7 @@ def check(failures):
     _check_web_search_charge(failures)
     _check_parent_subagent_split(failures)
     _check_total_is_not_summed(failures)
+    _check_share_never_exceeds_total(failures)
     _check_magnitude_bands(failures)
     _check_drift_markers(failures)
 

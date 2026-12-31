@@ -268,7 +268,10 @@ identity); fields are omitted when their data isn't available:
   `cost.total_cost_usd` (matches `/usage`), which already includes subagent
   spend. `($sub~ sub)` is our own formula's estimate of the part of that total
   the subagents account for, walked from the agent transcripts; it is a share
-  of the total, never added to it. The trailing `~` is the estimate marker,
+  of the total, never added to it, and never shown larger than it: when our
+  formula prices the whole session above the harness total (a price row gone
+  stale), the share is our formula's subagent fraction of the harness total,
+  not its raw dollars. The trailing `~` is the estimate marker,
   grey when our formula's whole-session figure tracks the harness and tinted
   by drift direction/severity otherwise. With subagents the total carries its
   own higher color bands (see table).

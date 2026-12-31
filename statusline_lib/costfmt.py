@@ -155,6 +155,23 @@ _COST_DRIFT_THRESHOLD = 0.04  # flag at all
 _COST_DRIFT_MAJOR_THRESHOLD = 0.25  # "way off"
 
 
+def _bounded_subagent_share(authoritative_total, our_total, subagent_cost):
+    """The subagent figure to display: never more than the session total.
+
+    While our formula's whole-session figure is at or under the harness total,
+    the subagent estimate is shown as computed. When our formula over-prices
+    the session (a price row gone stale), its dollars are not comparable to
+    the harness total, so the share becomes our formula's subagent FRACTION of
+    the harness total. With no harness total yet there is no whole to bound
+    against and the estimate passes through.
+    """
+    if not authoritative_total or authoritative_total <= 0:
+        return subagent_cost
+    if our_total and our_total > authoritative_total:
+        subagent_cost = authoritative_total * (subagent_cost / our_total)
+    return min(subagent_cost, authoritative_total)
+
+
 def format_cost_with_subagents(authoritative_total, our_total, subagent_cost):
     """Render `$total ($sub~ sub)`: the authoritative session total, then the
     part of it our formula attributes to subagents.
@@ -163,7 +180,9 @@ def format_cost_with_subagents(authoritative_total, our_total, subagent_cost):
     spend (measured 2026-11-28: across 45 sessions it tracked our parent +
     subagent estimate, never the parent alone), so the subagent figure is a
     share of the total and is never added to it. The share is our formula's
-    estimate walked from the agent transcripts, marked with a trailing "~".
+    estimate walked from the agent transcripts, marked with a trailing "~",
+    and bounded by the total (_bounded_subagent_share) so the display can
+    never show a share larger than its whole.
 
     With subagents the total carries the higher session bands
     (_sum_threshold_color: green < $35, yellow < $70, red >= $70) and the share
@@ -194,6 +213,9 @@ def format_cost_with_subagents(authoritative_total, our_total, subagent_cost):
         tilde_color = (
             _COST_DRIFT_UNDER_MAJOR_COLOR if major else _COST_DRIFT_UNDER_COLOR
         )
+    subagent_cost = _bounded_subagent_share(
+        authoritative_total, our_total, subagent_cost
+    )
     share_color = _cost_threshold_color(subagent_cost)
     share = (
         f"{share_color}(${subagent_cost:.2f}{RESET}"

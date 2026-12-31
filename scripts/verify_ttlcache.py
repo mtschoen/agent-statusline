@@ -17,10 +17,17 @@ import os
 import sys
 import tempfile
 import time
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from statusline_lib.ttlcache import read_ttl_cache, write_ttl_cache
+from statusline_lib import ttlcache
+from statusline_lib.ttlcache import (
+    read_raw_cache,
+    read_ttl_cache,
+    refresh_ttl_cache,
+    write_ttl_cache,
+)
 
 _TEXT_ENCODING = "utf-8"
 
@@ -123,6 +130,41 @@ def check_no_stray_tmp_file_left_behind(failures):
             )
 
 
+def check_refresh_leaves_an_unchanged_file_alone(failures):
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch("time.time", lambda: 1_000_000.0),
+    ):
+        path = os.path.join(tmp, "entry.json")
+        with open(path, "w", encoding=_TEXT_ENCODING) as f:
+            json.dump({"cached_at_unix": 1.0, "data": "same"}, f)
+        refresh_ttl_cache(path, {"data": "same"})
+        with open(path, encoding=_TEXT_ENCODING) as f:
+            if json.load(f)["cached_at_unix"] != 1.0:
+                failures.append("an unchanged refresh must not rewrite the file")
+        if read_ttl_cache(path, 10) is None:
+            failures.append("an unchanged refresh must still read as fresh")
+        write_ttl_cache(path, {"data": "other writer"})
+        if read_raw_cache(path).get("data") != "other writer":
+            failures.append("a later write by anyone must win over the confirmation")
+
+
+def check_confirmations_are_bounded(failures):
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch.object(ttlcache, "_MAX_CONFIRMED_ENTRIES", 1),
+    ):
+        paths = [os.path.join(tmp, name) for name in ("first.json", "second.json")]
+        for path in paths:
+            with open(path, "w", encoding=_TEXT_ENCODING) as f:
+                json.dump({"cached_at_unix": 1.0, "data": "same"}, f)
+            refresh_ttl_cache(path, {"data": "same"})
+        if read_raw_cache(paths[0])["cached_at_unix"] != 1.0:
+            failures.append("the oldest confirmation must give way at the cap")
+        if read_raw_cache(paths[1])["cached_at_unix"] == 1.0:
+            failures.append("the newest confirmation must be kept")
+
+
 def main():
     failures = []
     for check in (
@@ -135,6 +177,8 @@ def main():
         check_unwritable_dir_does_not_raise,
         check_second_write_overwrites_first,
         check_no_stray_tmp_file_left_behind,
+        check_refresh_leaves_an_unchanged_file_alone,
+        check_confirmations_are_bounded,
     ):
         check(failures)
     if failures:

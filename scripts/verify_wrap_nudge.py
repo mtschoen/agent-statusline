@@ -75,6 +75,28 @@ def check_roundtrip(failures):
             failures.append("empty session id should not produce readable state")
 
 
+def check_unchanged_occupancy_is_not_rewritten(failures):
+    # Every render reports occupancy; an idle session reports the same one.
+    with tempfile.TemporaryDirectory() as tmp:
+        write_ctx_state(SID, 234_567, 1_000_000, now=2000.0, state_dir=tmp)
+        write_ctx_state(SID, 234_567, 1_000_000, now=2003.0, state_dir=tmp)
+        if read_ctx_sample(SID, state_dir=tmp) != (234_567, 2000.0):
+            failures.append("unchanged occupancy must leave the state file alone")
+        write_ctx_state(SID, 240_000, 1_000_000, now=2006.0, state_dir=tmp)
+        if read_ctx_sample(SID, state_dir=tmp) != (240_000, 2006.0):
+            failures.append("changed occupancy must be written")
+        write_ctx_state(SID, 240_000, 200_000, now=2009.0, state_dir=tmp)
+        if read_ctx_sample(SID, state_dir=tmp) != (240_000, 2009.0):
+            failures.append("a changed window size must be written")
+        with open(
+            ctx_state_path(SID, state_dir=tmp), "w", encoding=_TEXT_ENCODING
+        ) as handle:
+            handle.write("[1, 2]")
+        write_ctx_state(SID, 240_000, 200_000, now=2012.0, state_dir=tmp)
+        if read_ctx_used(SID, state_dir=tmp) != 240_000:
+            failures.append("a damaged state file must be rewritten")
+
+
 def check_non_string_session_id(failures):
     # A harness sending a non-string session id (e.g. int) must not crash
     # _sanitize's char-filter iteration -- coerce to str first. Caught live
@@ -393,6 +415,7 @@ def main():
         check_threshold,
         check_one_shot,
         check_roundtrip,
+        check_unchanged_occupancy_is_not_rewritten,
         check_non_string_session_id,
         check_corrupt,
         check_concurrent_keying,

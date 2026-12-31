@@ -17,7 +17,7 @@ hands recomputation to the resident server's worker pool via request_refresh.
 Imports:
   base        -- for state_dir, sanitize_state_key, app_dir, claude_directory
   server_jobs -- for request_refresh (in-process cache recompute)
-  ttlcache    -- for read_raw_cache / write_ttl_cache mechanics
+  ttlcache    -- for read_raw_cache / refresh_ttl_cache mechanics
   walker      -- for _walker_subcommand
 """
 
@@ -29,7 +29,7 @@ from collections import OrderedDict
 from .base import app_dir, claude_directory, sanitize_state_key
 from .base import state_dir as _resolve_state_dir
 from .server_jobs import request_refresh
-from .ttlcache import read_raw_cache, write_ttl_cache
+from .ttlcache import read_raw_cache, refresh_ttl_cache
 from .walker import _walker_subcommand
 
 # Independent knob from gitref.py's _GIT_REF_CACHE_TTL_SECONDS -- the two
@@ -83,6 +83,17 @@ def _beacons_latest_cached(session_id, state_dir=None):
     return data
 
 
+# Walker reply fields that differ on every call for the same beacon.
+_PER_CALL_KEYS = ("age_seconds", "elapsed_ms")
+
+
+def _beacon_identity(entry):
+    data = entry.get("data")
+    if isinstance(data, dict):
+        return {k: v for k, v in data.items() if k not in _PER_CALL_KEYS}
+    return data
+
+
 def refresh_beacon_latest_cache(session_id):
     """Recompute `session_id`'s beacons-latest payload and persist it for the
     render's cached read. Runs on the server's worker pool
@@ -108,7 +119,7 @@ def refresh_beacon_latest_cache(session_id):
             if len(_retry_deadlines) > _MAX_RETRY_DEADLINES:
                 _retry_deadlines.popitem(last=False)
         return None
-    write_ttl_cache(path, {"data": data})
+    refresh_ttl_cache(path, {"data": data}, _beacon_identity)
     with _retry_lock:
         _retry_deadlines.pop(path, None)
     return data

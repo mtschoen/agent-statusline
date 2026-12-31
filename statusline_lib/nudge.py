@@ -4,8 +4,8 @@ and the prompt/invocation hook (consumer).
 Only the statusline's stdin payload carries live context-window occupancy
 (``context_window.current_usage``); a hook's payload may not (though Antigravity
 brain transcripts also record per-step prompt tokens as a fallback). So the
-statusline writes occupancy to a per-session state file on every render, and
-the nudge hook reads that file.
+statusline records occupancy in a per-session state file whenever it changes,
+and the nudge hook reads that file.
 
 Two stages fire at most once each per session:
   * 250K tokens ("250k") -- context-hygiene caution line; start looking for a
@@ -74,11 +74,16 @@ def marker_path(session_id, state_dir=None):
 
 def write_ctx_state(session_id, ctx_used, window_size, now, state_dir=None):
     """Persist live context occupancy for ``session_id``. Best-effort: a
-    state-dir failure degrades the nudge, never the statusline render."""
+    state-dir failure degrades the nudge, never the statusline render.
+
+    Unchanged occupancy is not rewritten, so ``ts`` is when the value was
+    first seen."""
     if not session_id:
         return
     path = ctx_state_path(session_id, state_dir)
     payload = {"ctx_used": int(ctx_used), "window_size": int(window_size), "ts": now}
+    if _holds_occupancy(path, payload):
+        return
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         temporary_path = f"{path}.tmp"
@@ -88,6 +93,17 @@ def write_ctx_state(session_id, ctx_used, window_size, now, state_dir=None):
     except OSError:
         # Non-essential side channel; never fail the statusline render on disk errors.
         pass
+
+
+def _holds_occupancy(path, payload):
+    try:
+        with open(path, encoding=_TEXT_ENCODING) as handle:
+            stored = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(stored, dict):
+        return False
+    return all(stored.get(k) == payload[k] for k in ("ctx_used", "window_size"))
 
 
 def _parse_ctx_state(session_id, state_dir=None):

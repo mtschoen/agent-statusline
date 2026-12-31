@@ -24,7 +24,7 @@ def check_a_beacon_cache_miss_self_heals(failures):
     completed = threading.Event()
     original_state_directory = os.environ.get("CLAUDE_STATE_DIR")
     original_walker = beacon_cache._walker_subcommand
-    original_writer = beacon_cache.write_ttl_cache
+    original_writer = beacon_cache.refresh_ttl_cache
     original_anchors = beacon._find_beacon_anchors
 
     def fake_walker(*arguments):
@@ -38,8 +38,8 @@ def check_a_beacon_cache_miss_self_heals(failures):
             "age_seconds": 0,
         }
 
-    def recording_writer(path, data):
-        original_writer(path, data)
+    def recording_writer(path, data, identity):
+        original_writer(path, data, identity)
         completed.set()
 
     pool = WorkerPool(size=1)
@@ -48,7 +48,7 @@ def check_a_beacon_cache_miss_self_heals(failures):
         with tempfile.TemporaryDirectory() as state_directory:
             os.environ["CLAUDE_STATE_DIR"] = state_directory
             beacon_cache._walker_subcommand = fake_walker
-            beacon_cache.write_ttl_cache = recording_writer
+            beacon_cache.refresh_ttl_cache = recording_writer
             beacon._find_beacon_anchors = lambda _session_id: (None, None, None)
             pool.start()
 
@@ -74,7 +74,7 @@ def check_a_beacon_cache_miss_self_heals(failures):
         pool.stop()
         set_refresh_sink(previous_sink)
         beacon_cache._walker_subcommand = original_walker
-        beacon_cache.write_ttl_cache = original_writer
+        beacon_cache.refresh_ttl_cache = original_writer
         beacon._find_beacon_anchors = original_anchors
         if original_state_directory is None:
             os.environ.pop("CLAUDE_STATE_DIR", None)

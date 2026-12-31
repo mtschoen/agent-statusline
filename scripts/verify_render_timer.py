@@ -1,10 +1,10 @@
 """Verify the render timer: the shared previous-render-duration + session-peak
-state file (``statusline_lib/rendertimer.py``) that mirrors the Pi extension's
+table (``statusline_lib/rendertimer.py``) that mirrors the Pi extension's
 footer instrumentation (``pi-extension/renderer.ts``, commit 0323dbc) for the
 spawn-per-render Python harnesses.
 
 Covers the preference gate (env plus the live prefs file that outranks it),
-the read/record round-trip, per-session-file peak tracking (and its natural
+the read/record round-trip, per-session peak tracking (and its natural
 reset on a session change), the no-session-id shared-key fallback, and
 corrupt/absent state.
 
@@ -24,15 +24,16 @@ import json
 import os
 import sys
 import tempfile
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
+from statusline_lib import rendertimer
 from statusline_lib.rendertimer import (
     RENDER_TIMING_ENV_VAR,
     format_render_suffix,
     read_previous,
     record_render,
-    render_timer_path,
     timing_enabled,
 )
 
@@ -131,6 +132,16 @@ def check_record_and_read_roundtrip(failures):
             failures.append(f"suffix should mirror Pi's wording; got {suffix!r}")
 
 
+def check_record_creates_no_file(failures):
+    # The duration is only read by the process that measured it, and it
+    # changes every render, so persisting it is one new file per render.
+    with tempfile.TemporaryDirectory() as tmp:
+        record_render(12.5, SID, state_dir=tmp)
+        record_render(13.5, SID, state_dir=tmp)
+        if os.listdir(tmp):
+            failures.append(f"record_render must not write files: {os.listdir(tmp)!r}")
+
+
 def check_peak_tracking(failures):
     with tempfile.TemporaryDirectory() as tmp:
         record_render(10.0, SID, state_dir=tmp)
@@ -146,7 +157,7 @@ def check_peak_tracking(failures):
 
 
 def check_session_reset_resets_peak(failures):
-    # Each session id keys its own state file (render_timer_path), so a new
+    # Each session id keys its own table entry, so a new
     # session naturally starts with no prior peak -- no explicit reset logic
     # needed, but the behavior must hold end to end.
     with tempfile.TemporaryDirectory() as tmp:
@@ -169,9 +180,7 @@ def check_shared_key_fallback(failures):
         record_render(7.0, None, state_dir=tmp)
         if read_previous(None, state_dir=tmp) != (7.0, 7.0):
             failures.append("no session id should round-trip through the shared key")
-        if render_timer_path(None, state_dir=tmp) != render_timer_path(
-            "", state_dir=tmp
-        ):
+        if read_previous("", state_dir=tmp) != (7.0, 7.0):
             failures.append("None and empty-string session ids should share one key")
 
 
@@ -195,31 +204,17 @@ def check_disabled_gate_suppresses_suffix_and_record(failures):
                 os.environ[RENDER_TIMING_ENV_VAR] = env
 
 
-def check_corrupt_state_file(failures):
-    with tempfile.TemporaryDirectory() as tmp:
-        path = render_timer_path(SID, state_dir=tmp)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding=TEXT_ENCODING) as f:
-            f.write("{ not valid json")
-        if read_previous(SID, state_dir=tmp) is not None:
-            failures.append("corrupt state file should read as None")
-
-        with open(path, "w", encoding=TEXT_ENCODING) as f:
-            json.dump({"last_ms": "not-a-number", "peak_ms": 1.0}, f)
-        if read_previous(SID, state_dir=tmp) is not None:
-            failures.append("non-numeric fields should read as None")
-
-
-def check_record_render_oserror(failures):
-    # Mirrors nudge.py's blocker-file trick: put a file where makedirs
-    # expects a directory so the write raises OSError, which record_render
-    # must swallow (a failed write must never break the render).
-    with tempfile.TemporaryDirectory() as tmp:
-        blocker = os.path.join(tmp, "not_a_dir")
-        with open(blocker, "w", encoding=TEXT_ENCODING) as f:
-            f.write("blocker")
-        bad_state_dir = os.path.join(blocker, "subdir")
-        record_render(1.0, SID, state_dir=bad_state_dir)  # must not raise
+def check_table_is_bounded(failures):
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch.object(rendertimer, "_MAX_TIMED_SESSIONS", 2),
+    ):
+        for session in ("first", "second", "third"):
+            record_render(1.0, session, state_dir=tmp)
+        if read_previous("first", state_dir=tmp) is not None:
+            failures.append("the oldest session must give way at the cap")
+        if read_previous("third", state_dir=tmp) is None:
+            failures.append("the newest session must be kept")
 
 
 def check_record_render_bad_elapsed(failures):
@@ -251,12 +246,12 @@ def main():
         check_prefs_gate_overrides_env,
         check_first_render_no_suffix,
         check_record_and_read_roundtrip,
+        check_record_creates_no_file,
         check_peak_tracking,
         check_session_reset_resets_peak,
         check_shared_key_fallback,
         check_disabled_gate_suppresses_suffix_and_record,
-        check_corrupt_state_file,
-        check_record_render_oserror,
+        check_table_is_bounded,
         check_record_render_bad_elapsed,
     ):
         check(failures)

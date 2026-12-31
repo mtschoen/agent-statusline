@@ -27,7 +27,7 @@ Imports:
   base         -- for state_dir
   process_safe -- for run_captured, ProcessTimeout
   server_jobs  -- for request_refresh (in-process cache recompute)
-  ttlcache     -- for read_raw_cache / write_ttl_cache mechanics
+  ttlcache     -- for read_raw_cache / refresh_ttl_cache mechanics
 """
 
 import hashlib
@@ -38,7 +38,7 @@ import time
 from .base import state_dir as _resolve_state_dir
 from .process_safe import ProcessTimeout, run_captured
 from .server_jobs import request_refresh
-from .ttlcache import read_raw_cache, write_ttl_cache
+from .ttlcache import read_raw_cache, refresh_ttl_cache, without_timestamp
 
 _GIT_REF_CACHE_TTL_SECONDS = 2.5
 _GIT_WORKTREE_MAX_AGE_SECONDS = 60
@@ -170,7 +170,7 @@ def refresh_git_ref_cache(cwd):
     path = _git_ref_cache_path(cwd)
     branch = _git_command(cwd, "symbolic-ref", "--short", "HEAD")
     short_hash = _git_command(cwd, "rev-parse", "--short", "HEAD")
-    write_ttl_cache(path, {"branch": branch, "short_hash": short_hash})
+    refresh_ttl_cache(path, {"branch": branch, "short_hash": short_hash})
     return branch, short_hash
 
 
@@ -199,19 +199,29 @@ def _worktree_cache_current(cached, fingerprint):
     return time.time() - computed_at < _GIT_WORKTREE_MAX_AGE_SECONDS
 
 
+def _worktree_identity(entry):
+    """Everything but the two stamps. An unusable computation stamp still
+    counts as a difference, so a damaged file gets rewritten."""
+    identity = without_timestamp(entry)
+    computed_at = identity.pop(_GIT_WORKTREE_COMPUTED_KEY, None)
+    identity["computed"] = _is_finite_timestamp(computed_at)
+    return identity
+
+
 def refresh_git_worktree_cache(cwd):
     """Refresh cwd's working-tree badge counters. Runs on the resident
     server's worker pool, never on the render path. When the fingerprint is
     unchanged and the counters are younger than the max age, the entry is
-    rewritten as-is so its probe timestamp moves and the reader stops
-    requesting; otherwise the numstat diff and the ahead/behind rev-list
+    restamped as-is so its probe timestamp moves and the reader stops
+    requesting (in memory: the file only changes with the counters or the
+    fingerprint); otherwise the numstat diff and the ahead/behind rev-list
     run. Both fail harmlessly ("" -> zeros) on an unborn HEAD or a branch
     with no upstream. Returns True when the diff ran."""
     path = _git_worktree_cache_path(cwd)
     fingerprint = _worktree_fingerprint(cwd)
     cached = read_raw_cache(path)
     if _worktree_cache_current(cached, fingerprint):
-        write_ttl_cache(path, cached)
+        refresh_ttl_cache(path, without_timestamp(cached), _worktree_identity)
         return False
     added, deleted = _parse_numstat(
         _git_command(cwd, "diff", "--no-color", "--numstat", "HEAD", "--")
@@ -219,7 +229,7 @@ def refresh_git_worktree_cache(cwd):
     ahead, behind = _parse_ahead_behind(
         _git_command(cwd, "rev-list", "--left-right", "--count", "@{upstream}...HEAD")
     )
-    write_ttl_cache(
+    refresh_ttl_cache(
         path,
         {
             "fingerprint": fingerprint,
@@ -229,5 +239,6 @@ def refresh_git_worktree_cache(cwd):
             "ahead": ahead,
             "behind": behind,
         },
+        _worktree_identity,
     )
     return True

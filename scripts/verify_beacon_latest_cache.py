@@ -319,10 +319,53 @@ def _check_beacons_latest_cache_mechanics(failures):
         _beacon_cache_mod._walker_subcommand = original_walker
 
 
+def _check_an_unchanged_beacon_is_not_rewritten(failures):
+    """The walker's age and elapsed time differ on every call. The beacon
+    itself does not, so the file stays as it is while the reader still gets
+    the newest age; a new beacon is written."""
+    reply = {"beacon": {"kind": "report", "summary": "idle"}, "age_seconds": 10}
+    now = [1_000_000.0]
+    with (
+        tempfile.TemporaryDirectory() as tmpdir,
+        mock.patch.dict(os.environ, {"CLAUDE_STATE_DIR": tmpdir}),
+        mock.patch.object(
+            _beacon_cache_mod, "_walker_subcommand", lambda *a, **kw: dict(reply)
+        ),
+        mock.patch.object(_beacon_cache_mod, "request_refresh", SpawnRecorder()),
+        mock.patch("time.time", lambda: now[0]),
+    ):
+        path = _beacon_cache_mod._beacon_latest_cache_path("idle-session", tmpdir)
+
+        def contents():
+            with open(path, "rb") as handle:
+                return handle.read()
+
+        _beacon_cache_mod.refresh_beacon_latest_cache("idle-session")
+        before = contents()
+        now[0] += 60.0
+        reply.update(age_seconds=70, elapsed_ms=5)
+        _beacon_cache_mod.refresh_beacon_latest_cache("idle-session")
+        if contents() != before:
+            failures.append("an unchanged beacon must not be rewritten")
+        served = _beacon_cache_mod._beacons_latest_cached("idle-session", tmpdir)
+        if served.get("age_seconds") != 70:
+            failures.append(f"the newest age must be served; got {served!r}")
+        reply["beacon"] = {"kind": "report", "summary": "new"}
+        _beacon_cache_mod.refresh_beacon_latest_cache("idle-session")
+        if contents() == before:
+            failures.append("a new beacon must be written")
+        reply.clear()
+        _beacon_cache_mod._walker_subcommand = lambda *a, **kw: []
+        _beacon_cache_mod.refresh_beacon_latest_cache("idle-session")
+        if _beacon_cache_mod.read_raw_cache(path).get("data") != []:
+            failures.append("a reply of a different shape must be written")
+
+
 def main():
     failures = []
     _check_beacons_latest_walk_is_local_only(failures)
     _check_beacons_latest_cache_mechanics(failures)
+    _check_an_unchanged_beacon_is_not_rewritten(failures)
     if failures:
         for failure in failures:
             print(f"FAIL: {failure}")

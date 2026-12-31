@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 import time
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -239,7 +240,7 @@ def _check_fingerprint(failures, tmpdir):
 
 def _check_refresh_skips_unchanged(failures, tmpdir):
     """refresh_git_worktree_cache: the first run diffs and persists; an
-    unchanged fingerprint within the max age skips the diff but rewrites the
+    unchanged fingerprint within the max age skips the diff but restamps the
     entry; an index rewrite, a new HEAD, an expired max age, or a malformed
     computation timestamp each rerun it and repair the cache."""
     git_dir = os.path.join(tmpdir, "gitdir")
@@ -263,7 +264,8 @@ def _check_refresh_skips_unchanged(failures, tmpdir):
         _rewrite_entry(repo, tmpdir, cached_at_unix=0)
         if gitref_mod.refresh_git_worktree_cache(repo) is not False:
             failures.append("unchanged fingerprint must skip the diff")
-        if _read_entry(repo, tmpdir)["cached_at_unix"] == 0:
+        path = gitref_mod._git_worktree_cache_path(repo, state_dir=tmpdir)
+        if gitref_mod.read_raw_cache(path)["cached_at_unix"] == 0:
             failures.append("a skipped refresh must still restamp the entry")
 
         os.utime(index, ns=(2_000_000_000, 2_000_000_000))
@@ -316,6 +318,37 @@ def _check_refresh_skips_unchanged(failures, tmpdir):
         gitref_mod._git_command = original
 
 
+def _check_unchanged_counters_are_not_rewritten(failures, tmpdir):
+    """An idle tree yields the same counters on every probe and on every max
+    age recompute; neither may replace the file."""
+    git_dir = os.path.join(tmpdir, "gitdir")
+    os.makedirs(git_dir)
+    repo = "/idle/repo"
+    path = gitref_mod._git_worktree_cache_path(repo)
+    fake = _FakeGit(git_dir)
+    now = [1_000_000.0]
+
+    def contents():
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    with (
+        mock.patch.object(gitref_mod, "_git_command", fake),
+        mock.patch("time.time", lambda: now[0]),
+    ):
+        gitref_mod.refresh_git_worktree_cache(repo)
+        before = contents()
+        now[0] += 3.0
+        gitref_mod.refresh_git_worktree_cache(repo)
+        now[0] += gitref_mod._GIT_WORKTREE_MAX_AGE_SECONDS
+        if gitref_mod.refresh_git_worktree_cache(repo) is not True:
+            failures.append("an expired max age must still rerun the diff")
+        if gitref_mod.refresh_git_worktree_cache(repo) is not False:
+            failures.append("a confirmed recompute must restart the max age")
+        if contents() != before:
+            failures.append("unchanged counters must not rewrite the cache file")
+
+
 def _check_parse_helpers(failures):
     """_parse_numstat / _parse_ahead_behind: real shapes parse, binary (`-`)
     and malformed lines skip, empty/garbage input degrades to zeros."""
@@ -352,6 +385,9 @@ def main():
         os.environ["CLAUDE_STATE_DIR"] = tmpdir
         try:
             _check_refresh_skips_unchanged(failures, tmpdir)
+            with tempfile.TemporaryDirectory() as idle_directory:
+                os.environ["CLAUDE_STATE_DIR"] = idle_directory
+                _check_unchanged_counters_are_not_rewritten(failures, idle_directory)
         finally:
             if original_env is None:
                 os.environ.pop("CLAUDE_STATE_DIR", None)

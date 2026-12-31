@@ -228,9 +228,9 @@ def check_claude_spinner_uses_render_clock(failures):
 
 def check_a_render_writes_the_client_fallback_file(failures):
     server = _server()
-    reply = server.handle_request({"kind": "claude", "payload": _claude_payload()})
-    path = last_render_path(_SESSION_ID, _STATE_DIR)
-    with open(path, encoding=_ENCODING) as f:
+    with patch("statusline_lib.server_render.LAST_RENDER_REWRITE_SECONDS", 0):
+        reply = server.handle_request({"kind": "claude", "payload": _claude_payload()})
+    with open(last_render_path(_SESSION_ID, _STATE_DIR), encoding=_ENCODING) as f:
         if f.read() != reply:
             failures.append("last-render file must hold exactly what was replied")
 

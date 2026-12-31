@@ -20,6 +20,7 @@ import re
 import sys
 import tempfile
 import time
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -274,6 +275,40 @@ def _check_refresh_writes_cache(failures, tmpdir):
         failures.append(f"refresh must persist branch/short_hash; got {persisted!r}")
 
 
+def _check_unchanged_ref_is_not_rewritten(failures):
+    """A refresh that finds the same ref leaves the file alone, yet the reader
+    still sees the entry as freshly confirmed; a changed ref is written."""
+    now = [1_000_000.0]
+    ref = {"symbolic-ref": "main", "rev-parse": "abc123"}
+    path = gitref_mod._git_ref_cache_path("/idle/repo")
+
+    def contents():
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    spawn = _SpawnRecorder()
+    with (
+        mock.patch.object(gitref_mod, "_git_command", lambda cwd, verb, *a: ref[verb]),
+        mock.patch.object(gitref_mod, "request_refresh", spawn),
+        mock.patch("time.time", lambda: now[0]),
+    ):
+        gitref_mod.refresh_git_ref_cache("/idle/repo")
+        before = contents()
+        now[0] += 60.0
+        gitref_mod.refresh_git_ref_cache("/idle/repo")
+        if contents() != before:
+            failures.append("an unchanged git ref must not be rewritten")
+        served = gitref_mod._git_ref_raw_cached("/idle/repo")
+        if served != ("main", "abc123") or spawn.calls:
+            failures.append(
+                f"a confirmed ref must read as fresh; got {served!r} {spawn.calls!r}"
+            )
+        ref["rev-parse"] = "def456"
+        gitref_mod.refresh_git_ref_cache("/idle/repo")
+        if gitref_mod._git_ref_raw_cached("/idle/repo") != ("main", "def456"):
+            failures.append("a changed git ref must be written and served")
+
+
 def main():
     failures = []
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -297,6 +332,7 @@ def main():
         os.environ["CLAUDE_STATE_DIR"] = tmpdir
         try:
             _check_refresh_writes_cache(failures, tmpdir)
+            _check_unchanged_ref_is_not_rewritten(failures)
         finally:
             if original_env is None:
                 os.environ.pop("CLAUDE_STATE_DIR", None)

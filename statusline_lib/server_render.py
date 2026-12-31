@@ -21,7 +21,7 @@ Imports:
   render_subagent -- also _MAIN_INPUT_LOG, the input-log path the subagent
                    render already reads to correlate rows with the main
                    session's last payload
-  rendertimer   -- record_render, the previous-render/peak duration store
+  rendertimer   -- record_render, the previous-render/peak duration table
   server_jobs   -- request_refresh, for the session-count scan
   sessions      -- the session-count cache reader, to age-gate that scan
                    (a private name, the same way render_claude.py reaches
@@ -31,6 +31,7 @@ Imports:
 import contextlib
 import json
 import os
+import time
 
 from .agy import resolve_agy_model
 from .base import app_dir, safe_write, sanitize_state_key, spinner_frame, state_dir
@@ -53,6 +54,12 @@ _SUBAGENT_INPUT_LOG = os.path.join(app_dir(), ".subagent-statusline-input.log")
 # Shares the "last-render-" prefix server_state.HOUSEKEEPING_PREFIXES sweeps,
 # so an ended session's fallback file is not kept forever.
 _LAST_RENDER_PREFIX = "last-render-"
+
+# How old the fallback file gets before a render replaces it. The text differs
+# on nearly every render (spinner, timing suffix), so comparing it saves
+# nothing. Half the client's default FALLBACK_MAXIMUM_AGE_SECONDS, which keeps
+# the file always young enough to be served.
+LAST_RENDER_REWRITE_SECONDS = 15.0
 
 # How long a cached session count is served before the server is asked to
 # rescan. The psutil walk is machine-wide, so this is the floor on how often
@@ -139,8 +146,19 @@ def last_render_path(session_id, state_directory=None):
     )
 
 
+def _written_recently(path):
+    """True when the file at `path` is younger than the rewrite interval. A
+    stamp in the future is a clock that moved, so it does not count."""
+    try:
+        age = time.time() - os.path.getmtime(path)
+    except OSError:
+        return False
+    return 0 <= age < LAST_RENDER_REWRITE_SECONDS
+
+
 def write_last_render(session_id, text, state_directory=None):
-    """Record `text` as the newest render for `session_id`.
+    """Record `text` as a recent render for `session_id`, at most once per
+    LAST_RENDER_REWRITE_SECONDS.
 
     Written through a temporary file and os.replace because the client reads
     it concurrently and unluckily: half a statusline is worse than a slightly
@@ -151,6 +169,8 @@ def write_last_render(session_id, text, state_directory=None):
     if not session_id:
         return
     path = last_render_path(session_id, state_directory)
+    if _written_recently(path):
+        return
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         temporary_path = f"{path}.tmp"
@@ -201,12 +221,12 @@ def write_debug_input_log(kind, payload):
 
 
 def record_render_timing(session_id, elapsed_ms, state_directory):
-    """Persist one request's handling duration for the next claude, kimi or
+    """Record one request's handling duration for the next claude, kimi or
     qwen render's `ui <dur>ms peak <dur>ms` suffix (rendertimer.py).
     "Render" means one request's dispatch inside Server.handle_request, not
     a whole process lifetime.
     record_render already no-ops when timing is disabled and already
-    swallows OSError/TypeError/ValueError; this wraps it in Exception too so
+    swallows TypeError/ValueError; this wraps it in Exception too so
     a future change to that contract still cannot cost a reply.
     """
     with contextlib.suppress(Exception):

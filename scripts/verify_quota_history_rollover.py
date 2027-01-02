@@ -57,14 +57,14 @@ def _check_stale_window_is_ignored(failures):
         try:
             for tick in range(4):
                 record("seven_day", "idle", 90, stale, now + 100 + tick)
-                record("seven_day", "active", 3, current, now + 200 + tick)
+                record("seven_day", "active", 3, current, now + 100 + tick)
         finally:
             restore()
         with open(path, encoding=_ENCODING) as f:
             after = json.load(f)["pools"]
         _expect(failures, "stale sample leaves entry", after, before)
         _expect(failures, "no writes", counter["writes"], 0)
-        _expect(failures, "start survives", _effective(resets_at=current), now + 60)
+        _expect(failures, "start survives", _effective(resets_at=current), now + 30)
 
 
 def _check_past_resets_at_creates_nothing(failures):
@@ -92,7 +92,7 @@ def _check_first_sighting_does_not_raise_high_water(failures):
         path = os.path.join(home, ".claude", ".statusline-quota-history.json")
         first_reset = _RESETS_AT - 5 * _HOUR
         record("seven_day", "a", 40, _RESETS_AT, first_reset - 600)
-        record("seven_day", "a", 3, _RESETS_AT, first_reset)
+        record("seven_day", "a", 3, _RESETS_AT, first_reset + 600)
         record("seven_day", "a", 20, _RESETS_AT, first_reset + 600)
         record("seven_day", "b", 90, _RESETS_AT, first_reset + 700)
         with open(path, encoding=_ENCODING) as f:
@@ -102,7 +102,7 @@ def _check_first_sighting_does_not_raise_high_water(failures):
         record("seven_day", "b", 25, _RESETS_AT, first_reset + 800)
         _expect(failures, "waking session", _effective(), first_reset)
         second_reset = first_reset + _HOUR
-        record("seven_day", "a", 1, _RESETS_AT, second_reset)
+        record("seven_day", "a", 1, _RESETS_AT, 2 * second_reset - first_reset - 600)
         _expect(failures, "genuine second reset", _effective(), second_reset)
 
 

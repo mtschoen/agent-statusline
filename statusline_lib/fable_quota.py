@@ -1,6 +1,7 @@
 """Render cached Anthropic Fable quota; refresh dashboard data on the worker pool."""
 
 import contextlib
+import math
 import os
 import time
 from datetime import datetime
@@ -107,11 +108,13 @@ def _parse_timestamp(ts_val):
 
 
 def _extract_entry_metrics(entry):
-    """Extract (used_pct, resets_at_unix) from a single provider entry dict."""
+    """Extract (used_pct, resets_at_unix, window_name) from a single provider
+    entry dict; the name is None when the reading is the row's own headroom."""
     windows = entry.get("windows")
     used_pct = None
     resets_at_raw = None
     is_weekly = False
+    window_name = None
 
     if isinstance(windows, list):
         for w in windows:
@@ -121,6 +124,7 @@ def _extract_entry_metrics(entry):
             if used_pct is not None:
                 resets_at_raw = w.get("resets_at")
                 is_weekly = True
+                window_name = w.get("name")
                 break
 
         if used_pct is None:
@@ -130,7 +134,8 @@ def _extract_entry_metrics(entry):
                 used_pct = _extract_window_metric(w)
                 if used_pct is not None:
                     resets_at_raw = w.get("resets_at")
-                    is_weekly = _is_weekly_window_name(w.get("name"))
+                    window_name = w.get("name")
+                    is_weekly = _is_weekly_window_name(window_name)
                     break
 
     if used_pct is None and entry.get("headroom_fraction") is not None:
@@ -144,16 +149,17 @@ def _extract_entry_metrics(entry):
 
     if used_pct is not None:
         resets_at_unix = _parse_timestamp(resets_at_raw) if is_weekly else None
-        return float(used_pct), resets_at_unix
+        return float(used_pct), resets_at_unix, window_name
 
-    return None, None
+    return None, None, None
 
 
 def _extract_fable_reading(payload):
-    """Extract utilization, weekly reset and the matching provider's metadata."""
+    """Extract utilization, weekly reset, the matching provider's row and the
+    name of the window the reading came from."""
     providers = payload.get("providers") if isinstance(payload, dict) else None
     if not isinstance(providers, list):
-        return None, None, {}
+        return None, None, {}, None
 
     first_match = {}
     for entry in providers:
@@ -167,11 +173,46 @@ def _extract_fable_reading(payload):
             continue
 
         first_match = first_match or entry
-        used_pct, resets_at_unix = _extract_entry_metrics(entry)
+        used_pct, resets_at_unix, window_name = _extract_entry_metrics(entry)
         if used_pct is not None:
-            return used_pct, resets_at_unix, entry
+            return used_pct, resets_at_unix, entry, window_name
 
-    return None, None, first_match
+    return None, None, first_match, None
+
+
+def _reported_start(usage_starts, window_name):
+    """The dashboard's entry for the matched window. Without a window name,
+    the only weekly entry, or None when there is not exactly one."""
+    if window_name is not None:
+        return usage_starts.get(window_name)
+    weekly = [
+        value for name, value in usage_starts.items() if _is_weekly_window_name(name)
+    ]
+    return weekly[0] if len(weekly) == 1 else None
+
+
+def _effective_start(row, window_name, used_pct, resets_at_unix):
+    """The instant pace is measured from, or None for the window start.
+
+    A `usage_starts` dict on the row is authoritative: the dashboard samples
+    continuously, so local history is neither read nor fed. A dashboard that
+    sends none leaves reset detection to quota_history.
+    """
+    if resets_at_unix is None:
+        return None
+    now = _now_unix()
+    usage_starts = row.get("usage_starts")
+    if not isinstance(usage_starts, dict):
+        return record_sample(FABLE_POOL, "dashboard", used_pct, resets_at_unix, now)
+    start = _reported_start(usage_starts, window_name)
+    if (
+        isinstance(start, (int, float))
+        and not isinstance(start, bool)
+        and -math.inf < start < resets_at_unix
+        and start <= now
+    ):
+        return start
+    return None
 
 
 def _write_failure_cache(**provenance):
@@ -236,29 +277,26 @@ def refresh_fable_quota_cache(rate_limits):
     POSTs the session's rate_limits (falsy when unavailable) to the quota
     dashboard's observed endpoint and updates the local TTL cache from the
     response, falling back to the legacy GET route on an older dashboard.
-    Each good reading also feeds quota_history (pool "fable") so a mid-window
-    counter reset moves the pace's starting point. Unreachable endpoint or
+    A mid-window counter reset moves the pace's starting point, as reported by
+    the dashboard or detected locally (see _effective_start). Unreachable endpoint or
     malformed responses are negative-cached under _QUOTA_FAILURE_TTL_SECONDS;
     the last good value is preserved so the field serves stale data through
     transient dashboard failures."""
     host = _dashboard_host()
     if host is None or _dashboard_url(host) is None:
         return
-    now = _now_unix()
-    payload, defaults = _fetch_dashboard_reading(host, rate_limits, now)
+    payload, defaults = _fetch_dashboard_reading(host, rate_limits, _now_unix())
     if payload is None:
         _write_failure_cache()
         return
-    used_pct, resets_at_unix, row = _extract_fable_reading(payload)
+    used_pct, resets_at_unix, row, window_name = _extract_fable_reading(payload)
     provenance = _get_provenance(payload, row, defaults)
     if used_pct is None:
         _write_failure_cache(
             **(provenance if provenance["reason"] == _OUTAGE_REASON else {})
         )
         return
-    start = None
-    if resets_at_unix is not None:
-        start = record_sample(FABLE_POOL, "dashboard", used_pct, resets_at_unix, now)
+    start = _effective_start(row, window_name, used_pct, resets_at_unix)
     write_ttl_cache(
         _quota_cache_path(),
         {

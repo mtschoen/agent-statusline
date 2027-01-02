@@ -157,7 +157,8 @@ identity); fields are omitted when their data isn't available:
   to `~/.claude/.statusline-pace-hourly-cache-v2.json` with a 15s TTL.
 
   When the provider zeroes a usage counter mid-window while the reset time
-  stays the same, pace is measured from the moment the drop was seen, not from
+  stays the same, pace is measured from the reset (estimated midway between a
+  source's last sample before the drop and the sample that shows it), not from
   the window start, and the current-rate calibration counts only post-reset
   spend (the hour straddling the drop is excluded). The
   weekly pool and the Fable pool each keep a small history in
@@ -172,6 +173,11 @@ identity); fields are omitted when their data isn't available:
   no weekly forecast or adaptive burn target. Only a later future deadline
   starts a new history; earlier or already-past deadlines are ignored. Fable
   caches its displayed percentage and pace start together.
+
+  A quota dashboard that sends `usage_starts` on the Fable row supplies the
+  Fable pace start itself: an empty value means "measure from the window
+  start", and the local Fable history and `quota-reset ... fable` are not
+  consulted. Local Fable detection applies to a dashboard without that key.
 
   Detection is per machine, so a host with no live session at the drop keeps
   measuring from the window start. Repair it with

@@ -17,6 +17,8 @@ read. Both files have the same shape:
                           "effective_start_unix": <float or null>,
                           "high_water": <float>,
                           "sources": {"<source id>": <last util seen>},
+                          "sampled_at": {"<source id>": <unix time of its
+                                                         last stored sample>},
                           "post_reset_sources": [<source id>]}}}
 
 Detection is per source. The weekly pool's source is the Claude Code session
@@ -29,13 +31,19 @@ post-reset source list prevent an idle session's catch-up from moving the
 reset later. A source's first post-reset sample only makes it eligible for
 reset-aware projections; its next changed sample can provide fresh evidence.
 
+The reset happened somewhere between the detecting source's previous sample
+and the sample that shows the drop, so it is stamped midway between them; a
+source with no earlier sample time gets the detecting sample's time.
+
 An idle session also keeps reporting the previous window's reset time across
 the weekly rollover. A sample starts a new window only when its reset time is
 later than the stored one; a sample with an earlier reset time, or one that is
 not in the future at `now_unix`, is ignored entirely (no state change, no write).
 
 Reads happen on the render path (a small file, like the prefs file); writes
-happen only when the state changed. All failures degrade to "no history".
+happen only when the state changed, except that an unchanged sample refreshes
+its source's sample time at most once per `_SAMPLE_TIME_INTERVAL_SECONDS`.
+All failures degrade to "no history".
 """
 
 import os
@@ -49,6 +57,7 @@ FABLE_POOL = "fable"
 
 _RESET_DROP_POINTS = 2.0
 _MAX_SOURCES = 64
+_SAMPLE_TIME_INTERVAL_SECONDS = 60.0
 _HOUR_SECONDS = 3600.0
 _WEEK_SECONDS = 7 * 86400
 _LOCKS = {WEEKLY_POOL: threading.Lock(), FABLE_POOL: threading.Lock()}
@@ -97,9 +106,29 @@ def _valid_entry(entry):
     )
 
 
+def _sample_times(entry):
+    """The entry's {source: last sample time}, created or repaired in place."""
+    times = entry.get("sampled_at")
+    if not isinstance(times, dict):
+        times = entry["sampled_at"] = {}
+    return times
+
+
+def _sample_time_is_due(entry, source, now_unix):
+    last = _sample_times(entry).get(source)
+    return not _is_number(last) or abs(now_unix - last) >= _SAMPLE_TIME_INTERVAL_SECONDS
+
+
+def _reset_estimate(previous_sample_unix, now_unix):
+    if _is_number(previous_sample_unix) and previous_sample_unix < now_unix:
+        return (previous_sample_unix + now_unix) / 2
+    return now_unix
+
+
 def _advance(entry, source, util, now_unix):
-    """Apply one sample to a same-window entry in place."""
+    """Apply one changed sample to a same-window entry in place."""
     previous = entry["sources"].get(source)
+    times = _sample_times(entry)
     reset_start = entry.get("effective_start_unix")
     post_reset_sources = entry.setdefault("post_reset_sources", [])
     if previous is not None and util != previous:
@@ -110,15 +139,18 @@ def _advance(entry, source, util, now_unix):
             not _is_number(reset_start)
             or util <= entry["high_water"] - _RESET_DROP_POINTS
         ):
-            entry["effective_start_unix"] = now_unix
+            entry["effective_start_unix"] = _reset_estimate(times.get(source), now_unix)
             entry["high_water"] = util
             entry["post_reset_sources"] = [source]
         elif _is_number(reset_start):
             entry["high_water"] = max(entry["high_water"], util)
     entry["sources"].pop(source, None)
     entry["sources"][source] = util
+    times[source] = now_unix
     while len(entry["sources"]) > _MAX_SOURCES:
-        entry["sources"].pop(next(iter(entry["sources"])))
+        oldest = next(iter(entry["sources"]))
+        entry["sources"].pop(oldest)
+        times.pop(oldest, None)
 
 
 def record_sample(pool, source, util, resets_at_unix, now_unix):
@@ -137,9 +169,13 @@ def record_sample(pool, source, util, resets_at_unix, now_unix):
                 "effective_start_unix": None,
                 "high_water": util,
                 "sources": {source: util},
+                "sampled_at": {source: now_unix},
             }
         elif stored["sources"].get(source) == util:
-            return stored.get("effective_start_unix")
+            if not _sample_time_is_due(stored, source, now_unix):
+                return stored.get("effective_start_unix")
+            entry = stored
+            _sample_times(entry)[source] = now_unix
         else:
             entry = stored
             _advance(entry, source, util, now_unix)

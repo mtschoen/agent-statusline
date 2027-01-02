@@ -503,9 +503,9 @@ def _check_fable_pace_restarts_after_counter_reset(failures):
     try:
         with _Fixture() as fx:
             fx.set_env(STATUSLINE_FABLE_QUOTA_HOST=_TEST_HOST)
-            fable_quota._now_unix = lambda: NOW - 50 * 3600
+            fable_quota._now_unix = lambda: NOW - 24 * 3600 - 600
             refresh_fable_quota_cache(None)
-            fable_quota._now_unix = lambda: NOW - 24 * 3600
+            fable_quota._now_unix = lambda: NOW - 24 * 3600 + 600
             pace._now_unix = lambda: fable_quota._now_unix() + 1
             before = format_fable_quota()
             with patch.object(fable_quota, "write_ttl_cache"):

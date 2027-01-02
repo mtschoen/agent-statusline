@@ -77,9 +77,9 @@ def _check_same_session_drop_detected(failures):
     with _isolated_home():
         record = quota_history.record_sample
         record("seven_day", "a", 40, _RESETS_AT, 1000.0)
-        record("seven_day", "a", 41, _RESETS_AT, 1100.0)
+        record("seven_day", "a", 41, _RESETS_AT, _RESETS_AT - 3 * _HOUR - 600)
         _expect(failures, "rise is not a reset", _effective(), _RESETS_AT - _WEEK)
-        record("seven_day", "a", 3, _RESETS_AT, _RESETS_AT - 3 * _HOUR)
+        record("seven_day", "a", 3, _RESETS_AT, _RESETS_AT - 3 * _HOUR + 600)
         _expect(failures, "drop detected", _effective(), _RESETS_AT - 3 * _HOUR)
 
 
@@ -87,9 +87,9 @@ def _check_low_other_session_does_not_hide_first_reset(failures):
     with _isolated_home():
         record = quota_history.record_sample
         record("seven_day", "idle", 0, _RESETS_AT, 1000.0)
-        record("seven_day", "active", 80, _RESETS_AT, 1100.0)
         reset_time = _RESETS_AT - 77.5 * _HOUR
-        record("seven_day", "active", 3, _RESETS_AT, reset_time)
+        record("seven_day", "active", 80, _RESETS_AT, reset_time - 600)
+        record("seven_day", "active", 3, _RESETS_AT, reset_time + 600)
         _expect(failures, "own drop before first reset", _effective(), reset_time)
 
 
@@ -118,12 +118,12 @@ def _check_later_sessions_do_not_move_reset(failures):
         first_reset = _RESETS_AT - 5 * _HOUR
         record("seven_day", "a", 40, _RESETS_AT, first_reset - 600)
         record("seven_day", "b", 40, _RESETS_AT, first_reset - 600)
-        record("seven_day", "a", 3, _RESETS_AT, first_reset)
+        record("seven_day", "a", 3, _RESETS_AT, first_reset + 600)
         _expect(failures, "first reset", _effective(), first_reset)
         record("seven_day", "b", 25, _RESETS_AT, first_reset + 600)
         _expect(failures, "idle session waking", _effective(), first_reset)
         second_reset = first_reset + 2 * _HOUR
-        record("seven_day", "b", 1, _RESETS_AT, second_reset)
+        record("seven_day", "b", 1, _RESETS_AT, 2 * second_reset - first_reset - 600)
         _expect(failures, "genuine second drop", _effective(), second_reset)
 
 
@@ -141,8 +141,9 @@ def _check_new_window_clears_start(failures):
 def _check_resets_at_jitter(failures):
     with _isolated_home():
         record = quota_history.record_sample
-        record("fable", "dashboard", 40, _RESETS_AT + 0.827, 1000.0)
-        record("fable", "dashboard", 3, _RESETS_AT + 0.015, _RESETS_AT - _HOUR)
+        early, late = _RESETS_AT - _HOUR - 600, _RESETS_AT - _HOUR + 600
+        record("fable", "dashboard", 40, _RESETS_AT + 0.827, early)
+        record("fable", "dashboard", 3, _RESETS_AT + 0.015, late)
         _expect(
             failures,
             "jitter keeps one window",
@@ -178,7 +179,7 @@ def _check_unchanged_sample_does_not_write(failures):
         before = os.stat(path).st_mtime_ns
         os.utime(path, ns=(before - 10**9, before - 10**9))
         pinned = os.stat(path).st_mtime_ns
-        quota_history.record_sample("seven_day", "a", 40, _RESETS_AT, 3000.0)
+        quota_history.record_sample("seven_day", "a", 40, _RESETS_AT, 2030.0)
         _expect(failures, "unchanged sample", os.stat(path).st_mtime_ns, pinned)
 
 
@@ -261,9 +262,9 @@ def _check_record_weekly_rate_limits(failures):
 
 
 def _seed_reset(pool, hours_ago_reset):
-    quota_history.record_sample(pool, "src", 70, _RESETS_AT, 1000.0)
     reset_time = _RESETS_AT - _WEEK + (168 - 53.5 - hours_ago_reset) * _HOUR
-    quota_history.record_sample(pool, "src", 5, _RESETS_AT, reset_time)
+    quota_history.record_sample(pool, "src", 70, _RESETS_AT, reset_time - 600)
+    quota_history.record_sample(pool, "src", 5, _RESETS_AT, reset_time + 600)
 
 
 def _check_weekly_pace_and_calibration_use_post_reset_buckets(failures):
@@ -361,10 +362,14 @@ def _check_partial_reset_hour_does_not_calibrate(failures):
     hourly = [0.0] * 168
     hourly[100] = 100.0
     with _isolated_home(), _pinned(now, hourly):
-        quota_history.record_sample("seven_day", "src", 70, _RESETS_AT, 1000.0)
-        quota_history.record_sample(
-            "seven_day", "src", 3, _RESETS_AT, window_start + 100.5 * _HOUR
-        )
+        for util, offset in ((70, -600), (3, 600)):
+            quota_history.record_sample(
+                "seven_day",
+                "src",
+                util,
+                _RESETS_AT,
+                window_start + 100.5 * _HOUR + offset,
+            )
         rate = pace.weekly_sustainable_rate(
             {
                 "seven_day": {

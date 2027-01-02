@@ -42,7 +42,8 @@ def _check_held_fable_write_does_not_block_weekly(failures):
         real_write(path, payload)
 
     def sample(pool, util):
-        quota_history.record_sample(pool, "src", util, _RESETS_AT, 1000.0)
+        before_reset = _RESETS_AT - _HOUR - 600
+        quota_history.record_sample(pool, "src", util, _RESETS_AT, before_reset)
 
     with _isolated_home():
         quota_history.write_ttl_cache = held_for_fable
@@ -62,7 +63,8 @@ def _check_held_fable_write_does_not_block_weekly(failures):
             weekly.join(_HANG_GUARD_SECONDS)
             quota_history.write_ttl_cache = real_write
         for pool in ("fable", "seven_day"):
-            quota_history.record_sample(pool, "src", 3, _RESETS_AT, _RESETS_AT - _HOUR)
+            after_reset = _RESETS_AT - _HOUR + 600
+            quota_history.record_sample(pool, "src", 3, _RESETS_AT, after_reset)
             _expect(failures, f"{pool} state", _effective(pool), _RESETS_AT - _HOUR)
 
 
